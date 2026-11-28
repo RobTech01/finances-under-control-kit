@@ -58,8 +58,8 @@ class Transaction:
     creditor_id: str | None = None
     mcc: str | None = None
     quality: tuple[str, ...] = ()    # E.g. ("non_eur_unconverted", "fee_deducted").
-    account_iban: str | None = None       # IBAN of the account that holds this row (camt only).
-    counterparty_iban: str | None = None  # IBAN of the other side (camt, TR).
+    account_iban: str | None = None       # IBAN of the account that holds this row (camt, DKB).
+    counterparty_iban: str | None = None  # IBAN of the other side (camt, DKB, TR).
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +73,7 @@ class ParseResult:
     transactions: list[Transaction]
     skipped: tuple[SkippedRow, ...] = ()
     checked: bool | None = None      # None means: use INFO.checked of the format.
+    notes: tuple[str, ...] = ()      # Logs lines that the parser adds for this file.
 
 
 def derive_tx_id(*parts: str) -> str:

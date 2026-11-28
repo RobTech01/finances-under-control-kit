@@ -68,8 +68,7 @@ def _coverage(audit: Audit) -> list[str]:
         if f.no_eur:
             by_currency = ", ".join(f"{cur} {n}" for cur, n in f.no_eur.items())
             lines.append(f"     rows without EUR amount: {sum(f.no_eur.values())} ({by_currency})")
-        if not f.checked:
-            lines.append("     not yet checked on a real file")
+        lines += [f"     {note}" for note in f.notes]
     # The tool cannot know which accounts a person has.
     # So it states the limit once.
     # It names a missing export only when the files prove it.

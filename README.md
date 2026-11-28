@@ -24,6 +24,8 @@ payments, and prints one page:
 | Trade Republic CSV | Checked on a real file. |
 | PayPal activity CSV (English column names) | Checked on a real file. |
 | Revolut CSV | Not yet checked on a real file. |
+| DKB CSV (2023 layout) | Not yet checked on a real file. |
+| N26 CSV | Not yet checked on a real file. |
 
 The page marks every file whose format is not yet checked.
 

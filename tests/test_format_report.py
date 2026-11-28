@@ -65,3 +65,8 @@ def test_report_is_capped_in_lines_and_characters(tmp_path):
     assert len(report.splitlines()) == dialects.PREVIEW_LINES
     long_line = _report(tmp_path, "9" * 5000, "long.csv").split("\n", 1)[1]
     assert long_line == "9" * dialects.PREVIEW_CHARS + " [truncated]"
+
+
+def test_a_bom_does_not_show_in_the_report():
+    from fuck.dialects import format_report
+    assert format_report("﻿\"a\",\"b\",\"c\"\n1,2,3\n".encode("utf-8")).startswith('"a","b","c"')

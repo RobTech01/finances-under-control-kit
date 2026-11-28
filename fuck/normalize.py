@@ -67,6 +67,11 @@ _TRANSFER_TYPES = {
 }
 
 
+# Sources whose transfer rows are found by booking type. Their files
+# need no account number for that.
+TYPED_SOURCES = frozenset(source for source, _ in _TRANSFER_TYPES)
+
+
 # One-leg flows by (source, booking_type.strip()).
 # The other side is not in the data (a non-EUR pocket, or the Depot that
 # Portfolio Performance owns).
@@ -161,7 +166,7 @@ def _pair(
 
 
 def is_paypal_funding(tx: Transaction) -> bool:
-    """Say if a row is a bank debit to PayPal. Only camt rows carry account_iban."""
+    """Say if a row is a bank debit to PayPal. Bank rows (camt, DKB) carry account_iban."""
     return (
         tx.account_iban is not None
         and tx.amount_eur is not None
@@ -173,7 +178,7 @@ def is_paypal_funding(tx: Transaction) -> bool:
 def _one_leg_route(tx: Transaction, paypal_span: tuple[date, date] | None) -> str | None:
     """Return the route for a row that is a transfer without a partner, else None.
 
-    Only bank rows (camt) carry account_iban.
+    Bank rows (camt, DKB) carry account_iban.
     So it marks the Giro debit that funds PayPal.
     The PayPal-side purchase is the real expense.
     That purchase is in the data only inside the span of the PayPal export.

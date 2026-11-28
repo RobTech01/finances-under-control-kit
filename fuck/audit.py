@@ -19,7 +19,7 @@ from pathlib import Path
 from fuck import dialects, kpis
 from fuck.detect import Recurring, group_key, recurring
 from fuck.model import Transaction
-from fuck.normalize import NettingSummary, is_paypal_funding, net, normalize, summarize
+from fuck.normalize import TYPED_SOURCES, NettingSummary, is_paypal_funding, net, normalize, summarize
 
 DAYS_PER_MONTH = Decimal("30.4375")  # 365.25 / 12
 EXPORT_SUFFIXES = (".csv", ".xml")
@@ -43,7 +43,7 @@ class FileFacts:
     rows: int
     skipped: dict[str, int]          # Rows per reason, sorted by reason.
     no_eur: dict[str, int]           # Rows without amount_eur, per currency.
-    checked: bool                    # True: the format was read on a real file. False adds a Logs line.
+    notes: tuple[str, ...]           # Logs lines for this file: what limits trust in its rows.
 
 
 @dataclass(frozen=True)
@@ -162,6 +162,14 @@ def _facts(path: Path, result) -> FileFacts:
     with open(path, "rb") as fh:
         dialect = dialects.sniff(fh.read(dialects.SNIFF_BYTES))
     checked = result.checked if result.checked is not None else dialects.REGISTRY[dialect].INFO.checked
+    notes = [] if checked else ["not yet checked on a real file"]
+    # Own-account transfers are found by account number, or by booking
+    # type for the sources in TYPED_SOURCES. A file with neither has
+    # rows that count as income or spending when they are transfers.
+    if txs and not any(tx.account_iban for tx in txs) and not {tx.source for tx in txs} & TYPED_SOURCES:
+        notes += ["This file names no account number. The tool may miss",
+                  "transfers between this account and your other accounts."]
+    notes += result.notes
     days = [tx.booked_date for tx in txs]
     return FileFacts(
         name=path.name,
@@ -172,7 +180,7 @@ def _facts(path: Path, result) -> FileFacts:
         rows=len(txs),
         skipped=dict(sorted(Counter(row.reason for row in result.skipped).items())),
         no_eur=dict(sorted(Counter(tx.currency for tx in txs if tx.amount_eur is None).items())),
-        checked=checked,
+        notes=tuple(notes),
     )
 
 

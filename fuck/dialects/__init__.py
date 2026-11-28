@@ -28,7 +28,7 @@ import re
 import types
 from pathlib import Path
 
-from fuck.dialects import camt, paypal, revolut, tr
+from fuck.dialects import camt, dkb, n26, paypal, revolut, tr
 from fuck.model import ParseResult
 
 SNIFF_BYTES = 4096
@@ -41,6 +41,8 @@ REGISTRY: dict[str, types.ModuleType] = {
     "camt": camt,
     "tr": tr,
     "paypal": paypal,
+    "dkb": dkb,
+    "n26": n26,
 }
 
 
@@ -63,7 +65,7 @@ def _mask(text: str) -> str:
 def format_report(sample: bytes) -> str:
     """Return the first lines of a file with every value masked. See the module docstring."""
     lines, header_kept = [], False
-    for line in sample.decode("utf-8", errors="replace").splitlines()[:PREVIEW_LINES]:
+    for line in sample.decode("utf-8-sig", errors="replace").splitlines()[:PREVIEW_LINES]:
         if line.lstrip().startswith("<"):
             line = re.sub(r">([^<]+)<", lambda m: f">{_mask(m.group(1))}<", line)
         elif (not header_kept and not re.search(r"\d", line)

@@ -1,0 +1,5 @@
+# Tooling config only. Packaging is a non-goal: no PyPI release.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"

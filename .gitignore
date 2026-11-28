@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.DS_Store
+
+# Your bank data never belongs in git.
+exports/
+*.html
+!tests/golden/*.html

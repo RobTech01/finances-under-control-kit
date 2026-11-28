@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>F.U.C.K. report</title>
+<style>
+:root { --bg: #fff; --side-top: #efeeeb; --side-bot: #ecebe8; --side-edge: #e4e3e1; --desk: #d9d9d9;
+  --sel: rgba(0,0,0,.07); --pill: rgba(255,255,255,.92); --field: #f4f4f6;
+  --t1: #1d1d1f; --t2: #3a3a3a; --t3: #6e6e6e; --t4: #6b6560; --line: #eaeaea; --nav: #5f8fd6;
+  --red: #c9372c; --orange: #b35f00; --green: #1f8a3a; --blue: #007aff; --bar: #9db9e0; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1f1f1f; --side-top: #2e2b29; --side-bot: #2a2826; --side-edge: #111; --desk: #111;
+    --sel: rgba(255,255,255,.1); --pill: rgba(62,62,62,.92); --field: #2c2c2e;
+    --t1: #ececec; --t2: #cfcfcf; --t3: #9a9a9a; --t4: #a09890; --line: #333; --nav: #6ea0ec;
+    --red: #ff6b5f; --orange: #ffa53a; --green: #30d158; --blue: #0a84ff; --bar: #5a7aa8; }
+}
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--desk); color: var(--t1); padding: 24px;
+  font: 13px/1.35 -apple-system, "SF Pro Text", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.win { display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: 56px 1fr; max-width: 1100px;
+  min-height: 560px; margin: 0 auto; background: var(--bg); border-radius: 12px; overflow: hidden;
+  box-shadow: 0 0 0 .5px rgba(0,0,0,.2), 0 12px 40px rgba(0,0,0,.25); }
+.side { grid-row: 1 / 3; position: relative; padding: 56px 10px 14px 12px; border-right: 1px solid var(--side-edge);
+  background: linear-gradient(var(--side-top), var(--side-bot)); }
+.lights { position: absolute; left: 19px; top: 21px; display: flex; gap: 9px; }
+.lights i { width: 14px; height: 14px; border-radius: 50%; background: var(--c); }
+.side a { display: block; margin: 3px 0; padding: 6px 9px; border-radius: 8px; font-size: 14px; color: var(--t1); text-decoration: none; }
+body:not(:has(.pane > section:target)) a[href="#numbers"],
+body:has(#fixed:target) a[href="#fixed"],
+body:has(#variable:target) a[href="#variable"],
+body:has(#transfers:target) a[href="#transfers"],
+body:has(#logs:target) a[href="#logs"] { background: var(--sel); font-weight: 600; }
+.side a:focus-visible { outline: 2px solid var(--blue); }
+.side .sub { display: flex; justify-content: space-between; margin: -2px 0 3px 14px; padding: 3px 9px; font-size: 12.5px; color: var(--t3); }
+.side .sub b { font-weight: 500; }
+.tb { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 0 20px 0 16px; }
+.pill { padding: 8px 14px; border-radius: 20px; background: var(--pill); font-size: 14px; font-weight: 500; white-space: nowrap;
+  box-shadow: 0 0 0 .5px rgba(0,0,0,.05), 0 1px 4px rgba(0,0,0,.09); }
+.pill span, .run { color: var(--t3); font-weight: 400; }
+.run { margin-left: auto; }
+.pane { padding: 4px 20px 24px; min-width: 0; }
+.pane > section { display: none; scroll-margin-top: 400px; }  /* a followed link keeps the window top in view */
+body:not(:has(.pane > section:target)) #numbers, .pane > section:target { display: block; }
+h1, h2 { color: var(--t1); letter-spacing: -.2px; }
+h2 { margin: 22px 0 8px; padding-bottom: 6px; font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--line); }
+h1 { margin: 10px 0 4px; font-size: 22px; font-weight: 600; }
+.note, .rec, th, .sig, .was { color: var(--t3); }
+.privacy { margin: 0 20px 4px; color: var(--t4); font-size: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 18px 20px; margin-top: 10px; }
+.tile { min-width: 0; }
+.tile h3 { padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 600; }
+.tile h3::first-letter { text-transform: uppercase; }
+.tile p { margin-top: 2px; color: var(--t2); } .tile .val { display: block; margin-top: 14px; font-size: 26px; font-weight: 600; }
+.tile .rec { font-size: 12px; color: var(--t3); }
+.tile.check { position: relative; } .tile.check a { color: var(--orange); text-decoration: none; }
+.tile.check a::before { content: ""; position: absolute; inset: 0; }  /* the whole tile is the link */
+.tile.check a::after { content: " \203A"; color: var(--t3); }
+.cr { color: var(--red); } .co, .cy { color: var(--orange); } .cl, .cg { color: var(--green); }
+.tile ul { margin: 12px 0 0; padding: 0; list-style: none; }
+.tile li { position: relative; padding: 3px 0 7px; }
+.tile li i { position: absolute; left: 0; bottom: 1px; height: 3px; border-radius: 2px; background: var(--bar); }
+.strip { position: relative; display: block; margin: 20px 0 22px; }
+.bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; }
+.bar i { display: block; }
+.zr { background: #f2b8b0; } .zo { background: #f6cf9e; } .zy { background: #f3e39c; } .zl { background: #cbe6b4; } .zg { background: #a6d596; }
+.bar i { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.mk { position: absolute; top: -15px; width: 1em; margin-left: -.5em; text-align: center; font-size: 11px; line-height: 1; color: var(--t1); }
+.ticks { position: relative; display: block; height: 14px; margin-top: 3px; font-size: 11px; color: var(--t3); }
+.ticks span { position: absolute; margin-left: -1.2em; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 6px 8px 6px 0; text-align: left; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+th { font-weight: 400; font-size: 12px; }
+td:nth-child(n+2), th:nth-child(n+2) { text-align: right; white-space: nowrap; }
+td.bc { width: 35%; padding-right: 0; text-align: left; }
+td .share { display: block; height: 6px; border-radius: 3px; background: var(--bar); }
+.row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.amt { width: 9em; text-align: right; color: var(--t2); font-weight: 500; }
+.ini { width: 22px; height: 22px; border-radius: 50%; background: var(--bar); flex: none; color: var(--t1);
+  font: 600 12px/22px -apple-system, system-ui, sans-serif; text-align: center; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.ended .ini { background: none; color: var(--t3); box-shadow: inset 0 0 0 1.5px var(--t3); }  /* hollow: not counted */
+summary.row { cursor: pointer; list-style: none; } summary.row::-webkit-details-marker { display: none; }
+summary.row:focus-visible { outline: 2px solid var(--blue); }
+.chip { padding: 1px 8px; border-radius: 10px; font-size: 12px; color: var(--orange);
+  background: color-mix(in srgb, var(--orange) 12%, transparent); }
+.detail { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; padding: 10px 0 12px calc(9em + 38px);
+  border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.detail dt { color: var(--t3); } .detail dd { margin: 0; }
+h3.grp { margin: 16px 0 0; font-size: 12px; font-weight: 600; color: var(--t2); }
+h3.grp span { font-weight: 400; color: var(--t3); }
+.who { font-weight: 600; } .sig, .was { font-size: 12.5px; }
+.note { margin-top: 10px; font-size: 12px; }
+.total { margin-top: 8px; font-size: 13px; font-weight: 600; white-space: pre-wrap; }  /* keeps the report's column spaces */
+pre { overflow-x: auto; margin-top: 12px; font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
+@media (max-width: 700px) {  /* phone: the three KPIs as large numbers, issues on top, the rest in its own tab */
+  body { padding: 0; background: var(--bg); } .win { display: block; border-radius: 0; box-shadow: none; min-height: 0; }
+  .lights, .privacy, .rec, .run, .tb .pill:first-child, #numbers h1, #numbers h2, #numbers table, #numbers .note,
+  .tile.emergency-fund, .tile.income-streams i, .bc, .side .sub { display: none; }
+  .side { padding: 8px 12px 0; border-right: 0; background: var(--bg); } .side nav { display: flex; gap: 0 2px; }
+  /* a finger needs 44px; the five tabs share a 320px row, so none sits off-screen */
+  .side nav a { flex: 1 0 auto; min-height: 44px; box-sizing: border-box; margin: 0; padding: 13px 4px; font-size: 13px; text-align: center; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; }  /* a cut-off log line hides the reason it reports */
+  .tb { padding: 4px 12px 0; border: 0; background: none; }
+  .tb .pill { padding: 0; border: 0; box-shadow: none; background: none; font-size: 12px; color: var(--t3); white-space: normal; }
+  .pane { padding: 4px 12px 20px; } .amt { width: auto; text-align: left; } .detail { padding-left: 0; } td, th { white-space: normal !important; padding-right: 6px; }
+  .tiles { display: flex; flex-direction: column; gap: 22px; margin-top: 14px; }
+  .tile h3 { padding: 0; margin: 0; border: 0; font-size: 13px; font-weight: 500; color: var(--t2); }
+  .tile .val { margin: 2px 0 0; font-size: 40px; line-height: 1.1; } .tile .strip { margin: 18px 0 4px; }
+  .tile.check { display: grid; grid-template-columns: 28px 1fr; column-gap: 10px; align-items: center; margin-bottom: 4px;
+    padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--orange) 14%, transparent); }
+  .tile.check h3 { display: none; }
+  .tile.check::before { content: "!"; width: 28px; height: 28px; border-radius: 50%; background: var(--orange);
+    color: #fff; font: 700 17px/28px -apple-system, system-ui, sans-serif; text-align: center; }
+  .tile.check .val { margin: 0; font-size: 15px; color: var(--t1); }
+}
+@media print { .pane > section { display: block !important; } .side { display: none; }
+  body, .win { background: #fff; padding: 0; box-shadow: none; }
+  .win { display: block; overflow: visible; }  /* Chrome prints an overflow-hidden grid as one clipped page */
+  details::details-content { content-visibility: visible; display: block; } }  /* a closed pane prints open where supported */
+</style>
+</head>
+<body>
+<div class="win">
+<aside class="side"><span class="lights" aria-hidden="true"><i style="--c:#ff5f57"></i><i style="--c:#febc2e"></i><i style="--c:#28c840"></i></span>
+<nav aria-label="Report sections"><a href="#numbers">Numbers</a><a href="#fixed">Fixed</a><span class="sub">Ended <b>1</b></span><a href="#variable">Variable</a><a href="#transfers">Transfers</a><a href="#logs">Logs</a></nav></aside>
+<header class="tb"><span class="pill">7 files <span>46 rows</span></span><span class="pill">2026-01-05 to 2026-07-28 <span>6.7 months</span></span><span class="run">Run 2026-10-04</span></header>
+<main class="pane">
+<p class="privacy">This file holds bank data. Keep it private; delete it when done.</p>
+<section id="numbers"><h1>Numbers</h1><div class="tiles"><div class="tile check"><h3>check</h3><a class="val c" href="#logs">3 issues</a></div><div class="tile savings-rate"><h3>savings rate</h3><span class="val cr">-34.9%</span><p>below floor</p><span class="strip"><b class="mk" style="left:2.08%">&lt;</b><span class="bar"><i class="zr" style="flex:8"></i><i class="zy" style="flex:4"></i><i class="zl" style="flex:4"></i><i class="zg" style="flex:8"></i></span><span class="ticks"><span style="left:33.3%">10%</span><span style="left:50.0%">15%</span><span style="left:66.7%">20%</span></span></span><p class="rec">rec. min 10%, solid 15%, wealth 20%</p></div><div class="tile fixed-cost-ratio"><h3>fixed-cost ratio</h3><span class="val cg">16.7%</span><p>comfortable</p><span class="strip"><b class="mk" style="left:22.92%">▼</b><span class="bar"><i class="zg" style="flex:9"></i><i class="zy" style="flex:6"></i><i class="zo" style="flex:4"></i><i class="zr" style="flex:5"></i></span><span class="ticks"><span style="left:37.5%">30%</span><span style="left:62.5%">50%</span><span style="left:81.2%">65%</span></span></span><p class="rec">rec. max 30%, ceiling 50%, critical 65%</p></div><div class="tile recurring-margin"><h3>recurring margin</h3><span class="val cr">-397.10</span><p>EUR per month, current prices</p><p>1 ended contract left out, see Fixed</p></div><div class="tile income-streams"><h3>income streams</h3><ul><li><b>85.5%</b> arbeitgeber ag<i style="width:85.5%"></i></li><li><b>13.7%</b> top-up by<i style="width:13.7%"></i></li><li><b>0.3%</b> test friend<i style="width:0.3%"></i></li><li><b>0.5%</b> 2 more<i style="width:0.5%"></i></li></ul></div><div class="tile emergency-fund"><h3>emergency fund</h3><span class="val c">n/a</span><p>balances not read; aim 3-12 months</p></div></div><h2>Fixed costs by size</h2><table><tr><th>payee</th><th>per month</th><th class="bc"></th></tr><tr><td>vermieter muster</td><td>EUR 380.00</td><td class="bc"><i class="share" style="width:95.7%"></i></td></tr><tr><td>synthai *subscr synthai.com </td><td>EUR 17.10</td><td class="bc"><i class="share" style="width:4.3%"></i></td></tr></table><h2>Largest variable payees</h2><table><tr><th>payee</th><th>spent</th><th>share</th><th>payments</th></tr><tr><td>big test store</td><td>EUR 1234.56</td><td>81.7%</td><td>1</td></tr><tr><td>exchanged to usd</td><td>EUR 101.00</td><td>6.7%</td><td>1</td></tr><tr><td>synth supermarkt 42</td><td>EUR 48.20</td><td>3.2%</td><td>1</td></tr><tr><td>synthmarkt online de</td><td>EUR 40.00</td><td>2.6%</td><td>1</td></tr><tr><td>testmarkt</td><td>EUR 15.50</td><td>1.0%</td><td>1</td></tr></table></section>
+<section id="fixed"><h1>Fixed</h1><h2>Fixed costs: EUR 397.10 per month</h2><h3 class="grp">Standing order: <span>1 cost, EUR 4560.00 per year</span></h3><details><summary class="row"><span class="amt">EUR 380.00</span><i class="ini" aria-hidden="true">V</i><span class="who">vermieter muster</span><span class="sig">standing order</span><span class="chip">+30.00 since last price, +8.6%</span></summary><dl class="detail"><dt>signal</dt><dd>standing order</dd><dt>per month</dt><dd>EUR 380.00</dd><dt>per year</dt><dd>EUR 4560.00</dd><dt>price before</dt><dd>EUR 350.00 per month</dd><dt>share of fixed costs</dt><dd>95.7%</dd></dl></details><h3 class="grp">Monthly: <span>1 cost, EUR 205.20 per year</span></h3><details><summary class="row"><span class="amt">EUR 17.10</span><i class="ini" aria-hidden="true">S</i><span class="who">synthai *subscr synthai.com </span><span class="sig">monthly</span></summary><dl class="detail"><dt>signal</dt><dd>monthly</dd><dt>per month</dt><dd>EUR 17.10</dd><dt>per year</dt><dd>EUR 205.20</dd><dt>share of fixed costs</dt><dd>4.3%</dd></dl></details><h2>Ended, not counted in ratio or margin</h2><div class="row ended"><span class="amt">EUR -7.99</span><i class="ini" aria-hidden="true">S</i><span class="who">streamsynth*monthly berlin d</span><span class="sig">monthly</span><span class="was">last paid 2026-04-03</span></div><p class="total">Stopped costs: EUR 7.99 per month, EUR 95.88 per year</p><p class="note">Per month is the median of the last 3 payments, else the average.</p><p class="note">Quarterly and yearly payments are found only as standing orders.</p></section>
+<section id="variable"><h1>Variable</h1><table><tr><th>payee</th><th>spent</th><th>share</th><th>payments</th></tr><tr><td>big test store</td><td>EUR 1234.56</td><td>81.7%</td><td>1</td></tr><tr><td>exchanged to usd</td><td>EUR 101.00</td><td>6.7%</td><td>1</td></tr><tr><td>synth supermarkt 42</td><td>EUR 48.20</td><td>3.2%</td><td>1</td></tr><tr><td>synthmarkt online de</td><td>EUR 40.00</td><td>2.6%</td><td>1</td></tr><tr><td>testmarkt</td><td>EUR 15.50</td><td>1.0%</td><td>1</td></tr><tr><td>cafe example</td><td>EUR 15.00</td><td>1.0%</td><td>1</td></tr><tr><td>streamflix abo</td><td>EUR 12.99</td><td>0.9%</td><td>1</td></tr><tr><td>mustershop gmbh</td><td>EUR 12.34</td><td>0.8%</td><td>1</td></tr><tr><td>muller versicherung ag</td><td>EUR 9.99</td><td>0.7%</td><td>1</td></tr><tr><td>test subscription ltd</td><td>EUR 9.99</td><td>0.7%</td><td>1</td></tr><tr><td>3 more payees</td><td>EUR 12.20</td><td>0.8%</td><td>3</td></tr></table><p class="note">Refunds are netted; fixed costs and transfers are left out.</p></section>
+<section id="transfers"><h1>Transfers</h1><pre>   TR DEFAULT to Depot                             EUR 1126.00
+   Testbank 6199 to Revolut Current EUR             EUR 900.00
+   Testbank 3000 to TR DEFAULT                      EUR 520.00
+</pre></section>
+<section id="logs"><h1>Logs</h1><pre>   7 files, 46 rows, 4 of 4 sources
+   camt052_giro.xml (camt)
+     Testbank 3000, 2026-01-05 to 2026-02-12
+     7 rows, 5 skipped:
+       malformed 3, state=PDNG 1, unsupported=multi-txdtls 1
+     rows without EUR amount: 2 (USD 2)
+   camt052_giro_6199.xml (camt)
+     Testbank 6199, 2026-02-03 to 2026-07-06
+     15 rows, 0 skipped
+   paypal_activity.csv (paypal)
+     PayPal EUR, PayPal USD, 2026-06-01 to 2026-06-07
+     7 rows, 6 skipped:
+       malformed 3, state=Pending 3
+     rows without EUR amount: 1 (USD 1)
+   revolut_eur.csv (revolut)
+     Revolut Current EUR, 2026-07-01 to 2026-07-28
+     8 rows, 2 skipped:
+       state=PENDING 1, state=REVERTED 1
+     not yet checked on a real file
+   revolut_eur_window.csv (revolut)
+     Revolut Current EUR, 2026-07-04 to 2026-07-10
+     3 rows, 0 skipped
+     not yet checked on a real file
+   revolut_usd.csv (revolut)
+     Revolut Current USD, 2026-07-15 to 2026-07-20
+     2 rows, 0 skipped
+     rows without EUR amount: 2 (USD 2)
+     not yet checked on a real file
+   tr_transaktionsexport.csv (tr)
+     TR DEFAULT, 2026-06-01 to 2026-06-07
+     7 rows, 3 skipped:
+       malformed 3
+     rows without EUR amount: 1 (CHF 1)
+   3 duplicates dropped
+   possible double counting, 2026-07-04 to 2026-07-10:
+     revolut_eur.csv
+     revolut_eur_window.csv
+   transfers: 1 pair (0 confirmed by IBAN), 5 one-leg moves
+   unmatched transfer candidates: 2
+     2026-07-10 Revolut Current EUR     EUR -200.00 To EUR Savings
+     2026-07-28 Revolut Current EUR      EUR 400.00 Top-Up by *0000
+   balances not read: emergency fund n/a
+</pre></section>
+</main>
+</div>
+</body>
+</html>

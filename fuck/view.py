@@ -135,7 +135,8 @@ def _table(head: tuple[str, ...], rows: list[tuple[str, ...]], bars: list[str] |
         "<tr>" + "".join(f"<td>{esc(c)}</td>" for c in row)
         + (f'<td class="bc"><i class="share" style="width:{bars[i]}"></i></td>' if bars else "") + "</tr>"
         for i, row in enumerate(rows))
-    return f"<table><tr>{cols}{'<th class="bc"></th>' * bool(bars)}</tr>{body}</table>"
+    bar_head = '<th class="bc"></th>' * bool(bars)  # own name: Python 3.10 cannot nest these quotes in an f-string
+    return f"<table><tr>{cols}{bar_head}</tr>{body}</table>"
 
 
 def _cents(values) -> Decimal:

@@ -1,10 +1,10 @@
 ========================================================================
-F.U.C.K. -- audit one-pager
+F.U.C.K.: audit one-pager
 Period 2026-01-05 to 2026-07-28 (6.7 months), run 2026-10-04
 ========================================================================
 
 1. Logs
-   7 files, 46 rows, 4 of 4 sources
+   7 files, 46 rows, 4 formats
    camt052_giro.xml (camt)
      Testbank 3000, 2026-01-05 to 2026-02-12
      7 rows, 5 skipped:
@@ -37,18 +37,20 @@ Period 2026-01-05 to 2026-07-28 (6.7 months), run 2026-10-04
      7 rows, 3 skipped:
        malformed 3
      rows without EUR amount: 1 (CHF 1)
+   Only these files are counted. An account that you did not
+   export is absent from each number.
    3 duplicates dropped
-   possible double counting, 2026-07-04 to 2026-07-10:
+   These files overlap, 2026-07-04 to 2026-07-10, and may count twice:
      revolut_eur.csv
      revolut_eur_window.csv
-   transfers: 1 pair (0 confirmed by IBAN), 5 one-leg moves
-   unmatched transfer candidates: 2
+   transfers: 1 pair (0 confirmed by IBAN), 5 one-sided moves
+   transfers with the other account not in the files: 2
      2026-07-10 Revolut Current EUR     EUR -200.00 To EUR Savings
      2026-07-28 Revolut Current EUR      EUR 400.00 Top-Up by *0000
-   balances not read: emergency fund n/a
+   The tool reads no balances, so the emergency fund is n/a.
 
 2. The five numbers
-   check              3 issues move these numbers, see Logs
+   check              3 issues change these numbers, see Logs
 
    savings rate         -34.9%  below floor
                                 rec. min 10%, solid 15%, wealth 20%
@@ -63,7 +65,7 @@ Period 2026-01-05 to 2026-07-28 (6.7 months), run 2026-10-04
                           0.3%  test friend
                           0.5%  2 more
 
-   emergency fund          n/a  balances not read; aim 3-12 months
+   emergency fund          n/a  no balances read. Aim for 3-12 months
 
 3. Moved between your accounts
    TR DEFAULT to Depot                             EUR 1126.00
@@ -81,8 +83,9 @@ Period 2026-01-05 to 2026-07-28 (6.7 months), run 2026-10-04
    streamsynth*monthly berlin d monthly        2026-04-03     EUR -7.99
    Stopped costs: EUR 7.99 per month, EUR 95.88 per year
 
-   Per month is the median of the last 3 payments, else the average.
-   Quarterly and yearly payments are found only as standing orders.
+   Per month is the median (middle value) of the last 3 payments.
+   Other fixed costs use the average per month.
+   The tool finds quarterly and yearly payments only as standing orders.
 
 5. Largest variable payees
    payee                                   spent   share  payments
@@ -98,4 +101,5 @@ Period 2026-01-05 to 2026-07-28 (6.7 months), run 2026-10-04
    test subscription ltd                EUR 9.99    0.7%         1
    3 more payees                       EUR 12.20    0.8%         3
 
-   Refunds are netted; fixed costs and transfers are left out.
+   Refunds reduce the amount spent.
+   This list leaves out fixed costs and transfers.

@@ -433,8 +433,9 @@ def test_fixed_panel_has_no_ended_group_without_ended_groups(fixtures_audit):
 
 def test_fixed_panel_footnotes_are_the_section_4_footnotes_only(fixtures_audit):
     notes = re.findall(r'<p class="note">(.*?)</p>', _panel(view.html(fixtures_audit), "fixed"))
-    assert notes == ["Per month is the median of the last 3 payments, else the average.",
-                     "Quarterly and yearly payments are found only as standing orders."]
+    assert notes == ["Per month is the median (middle value) of the last 3 payments.",
+                     "Other fixed costs use the average per month.",
+                     "The tool finds quarterly and yearly payments only as standing orders."]
 
 
 @pytest.mark.parametrize("name", ["fixtures", "half cents"])
@@ -456,8 +457,9 @@ def test_fixed_panel_says_none_detected_like_section_4(fixtures_audit):
 
 def test_fixed_panel_keeps_the_section_4_footnotes(fixtures_audit):
     panel = _text(_panel(view.html(fixtures_audit), "fixed"))
-    assert "Per month is the median of the last 3 payments, else the average." in panel
-    assert "found only as standing orders." in panel
+    assert "Per month is the median (middle value) of the last 3 payments." in panel
+    assert "Other fixed costs use the average per month." in panel
+    assert "quarterly and yearly payments only as standing orders." in panel
     assert "needs 3 or more months" in _text(_panel(view.html(replace(fixtures_audit, months=D(1))), "fixed"))
 
 
@@ -467,7 +469,8 @@ def test_variable_panel_is_a_table_of_section_5(fixtures_audit):
     text = _text(panel)
     for name, eur, share, n in fixtures_audit.payees:
         assert f"{report._ascii(name)[:30]} {report._eur(eur)} {report._pct(share)} {n}" in text
-    assert "Refunds are netted; fixed costs and transfers are left out." in text
+    assert "Refunds reduce the amount spent." in text
+    assert "This list leaves out fixed costs and transfers." in text
 
 
 @pytest.mark.parametrize("tab,key", [("transfers", "3"), ("logs", "1")])

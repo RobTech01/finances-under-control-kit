@@ -36,7 +36,7 @@ def test_bad_file_exits_2_and_empty_folder_exits_1(tmp_path, capsys):
     (tmp_path / "bad.csv").write_text("a,b\n1,2\n")
     assert main(["audit", "--html", str(tmp_path / "o.html"), str(tmp_path)]) == 2
     out, err = capsys.readouterr()
-    assert out == "" and err.startswith("fuck audit: 1 file could not be read. No page printed.\n")
+    assert out == "" and err.startswith("fuck audit: cannot read 1 file. No page printed.\n")
     assert not (tmp_path / "o.html").exists()
     empty = tmp_path / "empty"
     empty.mkdir()

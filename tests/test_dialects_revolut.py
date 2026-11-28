@@ -179,7 +179,7 @@ def test_blank_file_error_has_no_preview(tmp_path, content):
     blank.write_text(content, encoding="utf-8")
     with pytest.raises(dialects.UnknownDialectError) as exc_info:
         dialects.parse_file(blank)
-    assert str(exc_info.value) == "Unrecognized dialect for blank.csv"
+    assert str(exc_info.value) == "Unrecognized format for blank.csv"
 
 
 def test_bom_prefixed_export_is_recognized(tmp_path):

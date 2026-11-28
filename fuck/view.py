@@ -1,13 +1,16 @@
 """The audit as a static, Mac-style window; html() is the only shell.
 
-The page is a window (toolbar of facts, sidebar of five tabs, main pane) in
-the manner of the Timing time tracker. The views switch with CSS :target
-alone: the page holds no script, so its CSP allows styles and nothing else.
-Numbers and Fixed are built from the Audit through report's formatters, so
-every value reads as in the text report; Variable is a table of the same
-rows; Transfers and Logs are slices of report.render(), split on its
-numbered section headers, so they cannot drift from it. Print shows every
-panel.
+The page is a window in the Mac style.
+It has a toolbar of facts, a sidebar of five tabs and a main pane.
+The views switch with CSS :target alone.
+The page holds no script, so its CSP allows styles and nothing else.
+Numbers and Fixed come from the Audit through the formatters of report.
+So every value reads as in the text report.
+Variable is a table of the same rows.
+Transfers and Logs are slices of report.render().
+The code splits them on the numbered section headers.
+So they cannot drift from the text report.
+Print shows every panel.
 """
 
 from __future__ import annotations
@@ -23,8 +26,8 @@ from fuck.detect import MIN_MONTHS
 
 _HEADER = re.compile(r"\d\. ")
 
-MARKER = "\u25bc"  # the zone-bar marker
-UNDER, OVER = "<", ">"  # overflow glyphs at the edge cell of a clamped zone bar
+MARKER = "\u25bc"  # The zone-bar marker.
+UNDER, OVER = "<", ">"  # Overflow glyphs at the edge cell of a clamped zone bar.
 
 
 def sections(page: str) -> tuple[list[str], dict[str, list[str]]]:
@@ -40,14 +43,18 @@ def sections(page: str) -> tuple[list[str], dict[str, list[str]]]:
 
 
 def zones(lo: Decimal, hi: Decimal, edges, codes: str, width: int) -> str:
-    """Zone code per cell, from each cell's midpoint against the band edges (the page colours them)."""
+    """Return one zone code per cell, from the midpoint of the cell against the band edges.
+
+    The page colours the zones.
+    """
     return "".join(codes[sum(lo + (hi - lo) * (i + Decimal("0.5")) / width >= e for e in edges)]
                    for i in range(width))
 
 
 def zone_bar(value: Decimal, lo: Decimal, hi: Decimal, edges, codes: str, width: int) -> tuple[str, str]:
-    """(marker row, zone codes), both width cells: a marker in the cell that holds the value.
+    """Return (marker row, zone codes), both width cells.
 
+    The marker sits in the cell that holds the value.
     A value past either end shows an overflow glyph at the edge cell instead.
     """
     z = zones(lo, hi, edges, codes, width)
@@ -60,14 +67,17 @@ def zone_bar(value: Decimal, lo: Decimal, hi: Decimal, edges, codes: str, width:
 
 
 BAR_WIDTH = 24
-# zones from fuck/kpis.py band edges; codes: r red, o orange, y yellow, l light green, g green
+# Zones come from the band edges in fuck/kpis.py.
+# Codes: r red, o orange, y yellow, l light green, g green.
 SAVINGS_ZONES = (Decimal(0), Decimal("0.30"), (Decimal("0.10"), Decimal("0.15"), Decimal("0.20")), "rylg")
 FIXED_ZONES = (Decimal(0), Decimal("0.80"), (Decimal("0.30"), Decimal("0.50"), Decimal("0.65")), "gyor")
 
 TABS = ("Numbers", "Fixed", "Variable", "Transfers", "Logs")
-RANKED, TOP_PAYEES = 8, 5  # rows the Numbers panel shows of the fixed and variable lists
+RANKED, TOP_PAYEES = 8, 5  # Rows that the Numbers panel shows of the fixed and variable lists.
 esc = _html.escape
-# value colour per fuck/kpis.py band: at an edge the marker cell can sit in the next zone, the band word cannot
+# Value colour per band in fuck/kpis.py.
+# At an edge, the marker cell can sit in the next zone.
+# The band word cannot, so it sets the colour.
 TONE = {"below_floor": "r", "floor": "y", "solid": "l", "wealth_building": "g",
         "comfortable": "g", "acceptable": "y", "over_ceiling": "o", "critical": "r"}
 
@@ -84,7 +94,10 @@ def _strip(value: Decimal, scale) -> str:
 
 
 def _tile(label: str, value: str, words: str = "", extra: str = "", zone: str = "") -> str:
-    """One Numbers tile, its label as a class; inner markup stays free of divs so a tile ends at its closing div."""
+    """Return one Numbers tile, with its label as a class.
+
+    The inner markup has no divs, so a tile ends at its closing div.
+    """
     return (f'<div class="tile {label.replace(" ", "-")}"><h3>{esc(label)}</h3><span class="val c{zone}">{esc(value)}</span>'
             f'<p>{esc(words)}</p>{extra}</div>')
 
@@ -97,7 +110,10 @@ def _kpi(label: str, value: Decimal | None, band: str, scale) -> str:
 
 
 def _streams(audit: Audit) -> str:
-    """The income streams tile; the tail collapses into one "N more" row, as in the report."""
+    """Return the income streams tile.
+
+    The tail collapses into one "N more" row, as in the report.
+    """
     streams = [(report._ascii(name)[:report.NAME_WIDTH], share) for name, share in audit.streams.items()]
     shown = streams[:report.STREAMS_SHOWN]
     if rest := streams[report.STREAMS_SHOWN:]:
@@ -110,7 +126,10 @@ def _streams(audit: Audit) -> str:
 
 
 def _table(head: tuple[str, ...], rows: list[tuple[str, ...]], bars: list[str] | None = None) -> str:
-    """A table; numeric columns right-aligned; bars are share widths drawn in the last cell."""
+    """Return a table with right-aligned numeric columns.
+
+    bars are share widths. The code draws them in the last cell.
+    """
     cols = "".join(f"<th>{h}</th>" for h in head)
     body = "".join(
         "<tr>" + "".join(f"<td>{esc(c)}</td>" for c in row)
@@ -120,7 +139,10 @@ def _table(head: tuple[str, ...], rows: list[tuple[str, ...]], bars: list[str] |
 
 
 def _cents(values) -> Decimal:
-    """Sum as printed: each value rounded to cents first, so a total adds up the column above it."""
+    """Sum as printed.
+
+    The code rounds each value to cents first, so a total adds up the column above it.
+    """
     return sum((v.quantize(Decimal("0.01")) for v in values), Decimal(0))
 
 
@@ -137,7 +159,7 @@ def _numbers_panel(audit: Audit) -> str:
     short = audit.months.quantize(Decimal("0.1")) < MIN_MONTHS
     tiles = []
     if n := len(audit.netting.unmatched) + len(audit.overlaps):
-        count = report.plural(n, "issue")  # the count alone; the details live in Logs, one tap away
+        count = report.plural(n, "issue")  # Show the count alone. The details live in Logs, one tap away.
         tiles.append(f'<div class="tile check"><h3>check</h3><a class="val c" href="#logs">{count}</a></div>')
     tiles.append(_kpi("savings rate", audit.rate, audit.rate_band, SAVINGS_ZONES))
     if short:
@@ -148,8 +170,8 @@ def _numbers_panel(audit: Audit) -> str:
                   _tile("recurring margin", f"{audit.margin.quantize(Decimal('0.01'))}", "EUR per month, current prices",
                         f'<p>{report.plural(len(audit.ended), "ended contract")} left out, see Fixed</p>'
                         if audit.ended else "",
-                        zone="r" if audit.margin < 0 else "")]  # a deficit reads red, like a failing KPI
-    tiles += [_streams(audit), _tile("emergency fund", "n/a", "balances not read; aim 3-12 months")]
+                        zone="r" if audit.margin < 0 else "")]  # A deficit reads red, like a failing KPI.
+    tiles += [_streams(audit), _tile("emergency fund", "n/a", "no balances read. Aim for 3-12 months")]
     total = -_fixed_total(audit)
     ranked = audit.fixed[:RANKED]
     fixed = (_table(("payee", "per month"), [(report._ascii(r.payee)[:28], report._eur(-r.monthly_eur)) for r in ranked],
@@ -161,16 +183,22 @@ def _numbers_panel(audit: Audit) -> str:
             f"<h2>Fixed costs by size</h2>{fixed}{more}<h2>Largest variable payees</h2>{payees}")
 
 
-SIGNALS = ("standing order", "monthly")  # Fixed groups, in this order
+SIGNALS = ("standing order", "monthly")  # Fixed groups, in this order.
 
 
 def _initial(payee: str) -> str:
-    """The payee's first letter or digit, for its circle: no logos, nothing fetched."""
+    """Return the first letter or digit of the payee, for its circle.
+
+    The page shows no logos and fetches nothing.
+    """
     return next((c.upper() for c in report._ascii(payee) if c.isalnum()), "")
 
 
 def _chip(r) -> str:
-    """The change since the price before, signed, then its percent; no percent from a price of zero."""
+    """Return the change since the price before, signed, then its percent.
+
+    A price of zero gives no percent.
+    """
     if r.was_eur is None:
         return ""
     now, before = -r.monthly_eur, -r.was_eur
@@ -179,10 +207,13 @@ def _chip(r) -> str:
 
 
 def _fixed_panel(audit: Audit, notes: list[str], stopped: list[str]) -> str:
-    """Timing-style rows under one header per signal: amount gutter, initial, payee, signal, a chip on a price change.
+    """Return rows under one header per signal.
 
-    Each header counts its rows and sums their per year, so the headers add up to section 4. A row opens
-    its detail pane by details and summary, so the page stays script-free.
+    Each row has an amount gutter, an initial, the payee and the signal.
+    A row with a price change also has a chip.
+    Each header counts its rows and sums their per year.
+    So the headers add up to section 4.
+    A row opens its detail pane with details and summary, so the page stays script-free.
     """
     total = _fixed_total(audit)
 
@@ -197,25 +228,25 @@ def _fixed_panel(audit: Audit, notes: list[str], stopped: list[str]) -> str:
                 + _chip(r) + '</summary><dl class="detail">'
                 + "".join(f"<dt>{k}</dt><dd>{esc(v)}</dd>" for k, v in facts) + "</dl></details>")
     body = ""
-    for signal in dict.fromkeys((*SIGNALS, *(r.signal for r in audit.fixed))):  # a signal detect.py adds later still shows
+    for signal in dict.fromkeys((*SIGNALS, *(r.signal for r in audit.fixed))):  # A signal that detect.py adds later still shows.
         if rows := [r for r in audit.fixed if r.signal == signal]:
             per_year = report._eur(-_cents(r.annual_eur for r in rows))
             body += (f'<h3 class="grp">{esc(signal.capitalize())}: <span>{report.plural(len(rows), "cost")}, '
                      f'{per_year} per year</span></h3>' + "".join(row(r) for r in rows))
     body = body or '<p class="row">none detected</p>'
-    if audit.ended:  # left out of the totals, so shown signed and dated: dropping must not hide
+    if audit.ended:  # Left out of the totals, so show them signed and dated. Dropping must not hide them.
         body += "<h2>Ended, not counted in ratio or margin</h2>" + "".join(
             f'<div class="row ended"><span class="amt">{report._eur(r.monthly_eur)}</span>'
             f'<i class="ini" aria-hidden="true">{esc(_initial(r.payee))}</i>'
             f'<span class="who">{esc(report._ascii(r.payee)[:28])}</span><span class="sig">{esc(r.signal)}</span>'
             f'<span class="was">last paid {r.ended}</span></div>' for r in audit.ended)
-        body += "".join(f'<p class="total">{esc(t)}</p>' for t in stopped)  # the report's own total lines
+        body += "".join(f'<p class="total">{esc(t)}</p>' for t in stopped)  # These are the total lines of the report.
     return (f"<h2>Fixed costs: {report._eur(total)} per month</h2>{body}"
             + "".join(f'<p class="note">{esc(n)}</p>' for n in notes))
 
 
 def _footnotes(slice_: list[str]) -> list[str]:
-    """The lines a report section prints below its rows, after the last blank line."""
+    """Return the lines that a report section prints below its rows, after the last blank line."""
     lines = "\n".join(slice_[1:]).rstrip().split("\n")
     return [l.strip() for l in lines[len(lines) - lines[::-1].index(""):]] if "" in lines else []
 
@@ -338,12 +369,15 @@ pre { overflow-x: auto; margin-top: 12px; font: 12px/1.4 ui-monospace, "SF Mono"
   details::details-content { content-visibility: visible; display: block; } }  /* a closed pane prints open where supported */
 """
 
-# The page fetches nothing and runs nothing: styles only.
+# The page fetches nothing and runs nothing. It holds styles only.
 _CSP = "default-src 'none'; style-src 'unsafe-inline'"
 
 
 def html(audit: Audit) -> str:
-    """The audit as one self-contained window page; deterministic, no clock, no script."""
+    """Return the audit as one self-contained window page.
+
+    The output is deterministic, with no clock and no script.
+    """
     page = report.render(audit)
     slices = sections(page)[1]
     notes = _footnotes(slices["4"])
@@ -358,8 +392,9 @@ def html(audit: Audit) -> str:
     period = f"{audit.first} to {audit.last}" if audit.first else "no transactions"
     facts = [f"{report.plural(len(audit.files), 'file')} <span>{report.plural(audit.rows, 'row')}</span>",
              f"{period} <span>{audit.months.quantize(Decimal('0.1'))} months</span>"]
-    # Ended groups are out of the totals: the sidebar gives their count, no amount. A span, not a
-    # link: :target switches whole sections, and the Fixed link already opens the ended rows.
+    # Ended groups are out of the totals, so the sidebar gives their count and no amount.
+    # It uses a span, not a link.
+    # :target switches whole sections, and the Fixed link already opens the ended rows.
     ended = f'<span class="sub">Ended <b>{len(audit.ended)}</b></span>' if audit.ended else ""
     nav = "".join(f'<a href="#{t.lower()}">{t}</a>' + (ended if t == "Fixed" else "") for t in TABS)
     sections_html = "\n".join(f'<section id="{t.lower()}"><h1>{t}</h1>{body}</section>' for t, body in panels)
@@ -380,7 +415,7 @@ def html(audit: Audit) -> str:
 <nav aria-label="Report sections">{nav}</nav></aside>
 <header class="tb">{"".join(f'<span class="pill">{f}</span>' for f in facts)}<span class="run">Run {audit.run_date}</span></header>
 <main class="pane">
-<p class="privacy">This file holds bank data. Keep it private; delete it when done.</p>
+<p class="privacy">This file holds bank data. Keep it private. Delete it when you are done.</p>
 {sections_html}
 </main>
 </div>

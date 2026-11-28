@@ -2,9 +2,9 @@
 
 Dedup runs before netting so a duplicated top-up cannot pair twice.
 
-net() splits rows into flows, transfers and unmatched candidates; every
-input row lands in exactly one bucket, and the same rows in any order
-give the same result.
+net() splits rows into flows, transfers and unmatched candidates.
+Every input row lands in exactly one bucket.
+The same rows in any order give the same result.
 """
 
 from __future__ import annotations
@@ -19,15 +19,15 @@ from decimal import ROUND_FLOOR, Decimal
 
 from fuck.model import Transaction
 
-# Trailing reference noise: card suffixes (*0000) and dates in the three
-# shapes the dialects carry (12.07.2026, 2026-07-12, 01/06/2026).
+# Trailing reference noise: card suffixes (*0000) and dates.
+# The dialects carry dates in three shapes: 12.07.2026, 2026-07-12, 01/06/2026.
 _TRAILING_NOISE = re.compile(
     r"(?:\s+(?:\*\d+|\d{1,2}\.\d{1,2}\.\d{2,4}|\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{2,4}))+$"
 )
 
 
 def clean_payee(raw: str) -> str:
-    """Casefold, collapse whitespace, strip trailing reference noise."""
+    """Casefold, collapse whitespace and strip trailing reference noise."""
     return _TRAILING_NOISE.sub("", " ".join(raw.casefold().split()))
 
 
@@ -54,21 +54,23 @@ WINDOW_BUSINESS_DAYS = 4
 TOLERANCE = Decimal("0.01")
 
 # (source, booking_type.strip()) pairs that make a row a transfer
-# candidate on their own. PayPal's label carries a trailing space in the
-# export. TR withdrawals and TRANSFER_*_INBOUND qualify only through the
-# self-IBAN rule: they may involve third parties.
+# candidate on their own.
+# The PayPal label carries a trailing space in the export.
+# TR withdrawals and TRANSFER_*_INBOUND qualify only through the
+# self-IBAN rule, because they may involve third parties.
 _TRANSFER_TYPES = {
     ("revolut", "TOPUP"),
     ("revolut", "TRANSFER"),
     ("tr", "CUSTOMER_INPAYMENT"),
     ("paypal", "Bank Deposit to PP Account"),
-    ("paypal", "General Card Deposit"),  # card funding (T0700); pairs with the card debit
+    ("paypal", "General Card Deposit"),  # Card funding (T0700). It pairs with the card debit.
 }
 
 
-# One-leg flows by (source, booking_type.strip()): the other side is not in
-# the data (a non-EUR pocket, the Depot that Portfolio Performance owns).
-# These rows never pair; any partner would be a coincidence.
+# One-leg flows by (source, booking_type.strip()).
+# The other side is not in the data (a non-EUR pocket, or the Depot that
+# Portfolio Performance owns).
+# These rows never pair, because any partner would be a coincidence.
 _ONE_LEG_TYPES = {
     ("revolut", "EXCHANGE"): "Revolut FX",
     ("tr", "BUY"): "{account} to Depot",
@@ -78,16 +80,16 @@ _ONE_LEG_TYPES = {
 
 @dataclass(frozen=True, slots=True)
 class Transfer:
-    route: str                       # "<debit account> to <credit account>", or a rule's route
-    legs: tuple[Transaction, ...]    # (debit, credit) for a pair; one row for a one-leg rule
-    confirmed: bool = False          # a leg's counterparty_iban is the other leg's account_iban
+    route: str                       # "<debit account> to <credit account>", or the route of a rule.
+    legs: tuple[Transaction, ...]    # (debit, credit) for a pair. One row for a one-leg rule.
+    confirmed: bool = False          # The counterparty_iban of one leg is the account_iban of the other leg.
 
 
 @dataclass(frozen=True, slots=True)
 class Netted:
-    flows: list[Transaction]         # count toward income or expenses; KPIs aggregate flows + unmatched
+    flows: list[Transaction]         # They count toward income or expenses. The KPIs add up flows and unmatched rows.
     transfers: list[Transfer]
-    unmatched: list[Transaction]     # no partner, no rule: still income or expense, listed in Logs
+    unmatched: list[Transaction]     # No partner, no rule. They stay income or expense and Logs lists them.
 
 
 def _key(tx: Transaction) -> tuple[date, str, str]:
@@ -95,7 +97,7 @@ def _key(tx: Transaction) -> tuple[date, str, str]:
 
 
 def business_days_between(a: date, b: date) -> int:
-    """Mon to Fri days in (earlier, later]; no holiday calendar."""
+    """Count Mon to Fri days in (earlier, later]. There is no holiday calendar."""
     lo, hi = sorted((a, b))
     return sum(
         1
@@ -105,7 +107,7 @@ def business_days_between(a: date, b: date) -> int:
 
 
 def _cents(amount: Decimal) -> int:
-    # floor, not round: magnitudes within 0.01 then differ by at most one bucket
+    # Floor, not round. Then magnitudes within 0.01 differ by at most one bucket.
     return int((abs(amount) * 100).to_integral_value(rounding=ROUND_FLOOR))
 
 
@@ -118,14 +120,14 @@ def _confirmed(a: Transaction, b: Transaction) -> bool:
 def _pair(
     rows: list[Transaction], candidates: set[int], pool: set[int], strict: set[int]
 ) -> list[tuple[int, int]]:
-    """Nearest date first over all edges, then key order; 1:1.
+    """Pair rows one to one: nearest date first over all edges, then key order.
 
-    A strict candidate pairs only with another candidate: a holder name
-    alone is too weak to claim an unrelated row of equal amount.
+    A strict candidate pairs only with another candidate.
+    A holder name alone is too weak to claim an unrelated row of equal amount.
 
-    rows are sorted by _key, so index order is the tie-break order. Every
-    edge is collected before any pair is fixed: greedy first-fit on equal
-    amounts cross-pairs adjacent top-ups (a failure seen in the Securo project).
+    rows are sorted by _key, so index order is the tie-break order.
+    The code collects every edge before it fixes any pair.
+    Greedy first-fit on equal amounts cross-pairs adjacent top-ups.
     """
     by_cents: dict[int, list[int]] = defaultdict(list)
     for j in sorted(pool):
@@ -142,7 +144,7 @@ def _pair(
                 or (i in strict and j not in candidates)
                 or (a.amount_eur > 0) == (b.amount_eur > 0)
                 or abs(a.amount_eur + b.amount_eur) > TOLERANCE
-                or abs((a.booked_date - b.booked_date).days) >= 7  # 7 days hold 5 weekdays
+                or abs((a.booked_date - b.booked_date).days) >= 7  # 7 days hold 5 weekdays.
             ):
                 continue
             distance = business_days_between(a.booked_date, b.booked_date)
@@ -159,7 +161,7 @@ def _pair(
 
 
 def is_paypal_funding(tx: Transaction) -> bool:
-    """A bank debit to PayPal: only camt rows carry account_iban."""
+    """Say if a row is a bank debit to PayPal. Only camt rows carry account_iban."""
     return (
         tx.account_iban is not None
         and tx.amount_eur is not None
@@ -169,14 +171,16 @@ def is_paypal_funding(tx: Transaction) -> bool:
 
 
 def _one_leg_route(tx: Transaction, paypal_span: tuple[date, date] | None) -> str | None:
-    """Route for a row that is a transfer without a partner, else None.
+    """Return the route for a row that is a transfer without a partner, else None.
 
-    Only bank rows (camt) carry account_iban, so it marks the Giro
-    debit that funds PayPal; the PayPal-side purchase is the real expense.
-    That purchase is in the data only inside the PayPal export's span
-    (the bank books up to WINDOW_BUSINESS_DAYS after PayPal), so outside
-    it the debit stays spending. A EUR debit on an EXCHANGE row is
-    spending: it is the only EUR record of foreign spending.
+    Only bank rows (camt) carry account_iban.
+    So it marks the Giro debit that funds PayPal.
+    The PayPal-side purchase is the real expense.
+    That purchase is in the data only inside the span of the PayPal export.
+    The bank books up to WINDOW_BUSINESS_DAYS after PayPal.
+    Outside the span, the debit stays spending.
+    A EUR debit on an EXCHANGE row is spending.
+    It is the only EUR record of foreign spending.
     """
     key = (tx.source, tx.booking_type.strip())
     if key == ("revolut", "EXCHANGE") and tx.amount_eur is not None and tx.amount_eur < 0:
@@ -211,11 +215,13 @@ def _own_route(tx: Transaction, self_ibans: dict[str, str]) -> str:
 def net(transactions: Iterable[Transaction]) -> Netted:
     """Split rows into flows, transfers and unmatched candidates.
 
-    Own money is never income or spending: a row whose counterparty IBAN
-    is an exported account, or whose payee carries a holder name learned
-    from such rows (two words or more, either name inside the other;
-    a payee that is only the booking type is no name), is a transfer
-    even when its other leg is missing.
+    Own money is never income or spending.
+    A row is a transfer, even when its other leg is missing, in two cases.
+    Case 1: its counterparty IBAN is an exported account.
+    Case 2: its payee carries a holder name learned from such rows.
+    A holder name has two words or more.
+    Either name must lie inside the other.
+    A payee that is only the booking type is no name.
     """
     rows = sorted(transactions, key=_key)
     self_ibans = {tx.account_iban: tx.account for tx in rows if tx.account_iban}
@@ -281,7 +287,7 @@ def net(transactions: Iterable[Transaction]) -> Netted:
 
 @dataclass(frozen=True, slots=True)
 class NettingSummary:
-    moves: dict[str, Decimal]        # route -> EUR moved, largest first
+    moves: dict[str, Decimal]        # EUR moved per route, largest first.
     pairs: int
     confirmed: int
     one_leg: int
@@ -289,7 +295,7 @@ class NettingSummary:
 
 
 def summarize(netted: Netted) -> NettingSummary:
-    """Route totals and counts for the report; None amounts are skipped."""
+    """Return route totals and counts for the report. Rows with a None amount are skipped."""
     totals: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
     pairs = confirmed = one_leg = 0
     for transfer in netted.transfers:
@@ -298,7 +304,7 @@ def summarize(netted: Netted) -> NettingSummary:
             confirmed += transfer.confirmed
         else:
             one_leg += 1
-        amount = transfer.legs[0].amount_eur  # the debit leg for a pair
+        amount = transfer.legs[0].amount_eur  # The debit leg for a pair.
         if amount is not None:
             totals[transfer.route] += abs(amount)
     moves = dict(sorted(totals.items(), key=lambda kv: (-kv[1], kv[0])))

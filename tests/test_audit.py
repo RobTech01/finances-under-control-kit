@@ -41,7 +41,7 @@ def test_every_bad_file_is_listed_before_anything_is_computed(tmp_path):
     with pytest.raises(InputError) as e:
         audit([folder, tmp_path / "nope.csv"])
     bad1, cut, nope = e.value.failures
-    assert bad1.startswith("Unrecognized dialect for bad1.csv")
+    assert bad1.startswith("Unrecognized format for bad1.csv")
     assert cut.startswith("cannot read cut.xml: ")
     assert nope.startswith("cannot read nope.csv: ")
 
@@ -77,7 +77,7 @@ def test_old_python_gets_one_line_instead_of_a_traceback(monkeypatch):
     monkeypatch.delitem(sys.modules, "fuck.__main__")  # fresh run, no runpy warning
     with pytest.raises(SystemExit) as e:
         runpy.run_module("fuck.__main__", run_name="__main__")
-    assert str(e.value).startswith("fuck needs Python 3.10 or newer; this is 3.9.")
+    assert str(e.value).startswith("fuck needs Python 3.10 or newer. This is 3.9.")
 
 
 def test_main_bad_file_exits_2_with_no_page(tmp_path, capsys):
@@ -86,8 +86,8 @@ def test_main_bad_file_exits_2_with_no_page(tmp_path, capsys):
     out, err = capsys.readouterr()
     assert out == ""
     assert err == (
-        "fuck audit: 1 file could not be read. No page printed.\n\n"
-        "Unrecognized dialect for bad1.csv; format report (values masked, safe to share):\na,a\n9,9\n\n"
+        "fuck audit: cannot read 1 file. No page printed.\n\n"
+        "Unrecognized format for bad1.csv. Format report (values masked, safe to share):\na,a\n9,9\n\n"
         "Fix or remove these files and run again. Unzip a ZIP from your bank first.\n"
     )
 
@@ -108,11 +108,15 @@ def _page(*paths):
     return render(audit(list(paths), today=date(2026, 10, 4)))
 
 
-def test_absent_sources_are_named(tmp_path):
+def test_logs_say_that_only_the_given_files_count_and_accuse_no_format(tmp_path):
+    """A format with no file and no trace in the input is not named: the tool
+    cannot know which banks a person has, so it states the limit once."""
     page = _page(_folder(tmp_path, "revolut_eur.csv"))
-    assert "   1 file, 8 rows, 1 of 4 sources\n" in page
-    for name in ("camt", "tr", "paypal"):
-        assert f"   NOT PROVIDED  {name}:\n      its spending and income are absent\n" in page
+    assert "   1 file, 8 rows, 1 format\n" in page
+    assert ("   Only these files are counted. An account that you did not\n"
+            "   export is absent from each number.\n") in page
+    logs = page.split("2. The five numbers")[0]
+    assert "NOT PROVIDED" not in logs and "PayPal" not in logs and "camt" not in logs
 
 
 def test_folder_names_files_it_did_not_read(tmp_path):
@@ -122,7 +126,7 @@ def test_folder_names_files_it_did_not_read(tmp_path):
     result = audit([folder])
     assert [f.name for f in result.files] == ["revolut_eur.csv"]
     assert result.ignored == ("bank.zip", "old")
-    assert "   not read (folder holds other files):\n      bank.zip\n      old\n" in render(result)
+    assert "   The tool skipped these items, which are not exports:\n      bank.zip\n      old\n" in render(result)
 
 
 _PAYPAL_DEBIT = """<?xml version="1.0" encoding="UTF-8"?>
@@ -145,13 +149,13 @@ _PAYPAL_DEBIT = """<?xml version="1.0" encoding="UTF-8"?>
 @pytest.mark.parametrize(("paypal", "day", "line"), [
     (True, "2026-06-03", None),  # inside the PayPal export span: a move
     (True, "2026-06-22", "   bank debits to PayPal counted as spending: EUR 32.00\n"),
-    (False, "2026-06-22", "   NOT PROVIDED  paypal:\n      bank debits to PayPal (EUR 32.00) count as spending\n"),
+    (False, "2026-06-22", "   No PayPal export was given.\n      Bank debits to PayPal (EUR 32.00) count as spending.\n"),
 ])
 def test_bank_debit_to_paypal_outside_its_span_is_named_once(tmp_path, paypal, day, line):
     folder = _folder(tmp_path, *["paypal_activity.csv"][:paypal])
     (folder / "giro.xml").write_text(_PAYPAL_DEBIT.format(day=day))
     page = _page(folder)
-    assert page.count("bank debits to PayPal") == (line is not None)
+    assert page.count("ebits to PayPal") == (line is not None)
     assert line is None or line in page
     assert max(map(len, page.splitlines())) <= 72
 

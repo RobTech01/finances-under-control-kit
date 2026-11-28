@@ -52,13 +52,13 @@ def test_page_is_ascii_72_columns_without_trailing_space(fixtures_audit):
 
 
 def test_short_window_says_interval_detection_needs_three_months(fixtures_audit):
-    note = "   Recurrence by interval needs 3 or more months; this page covers 1.0.\n"
+    note = "   Finding monthly payments from their dates needs 3 or more months.\n   This page covers 1.0 months.\n"
     assert note not in report.render(replace(fixtures_audit, months=Decimal("2.96")))  # prints 3.0
     assert "\n\n" + note in report.render(replace(fixtures_audit, months=Decimal(1)))  # notes set apart
 
 
 def test_fixed_costs_set_their_notes_apart_with_a_blank_line(fixtures_audit):
-    assert "\n\n   Per month is the median of the last 3 payments" in report.render(fixtures_audit)
+    assert "\n\n   Per month is the median (middle value) of the last 3 payments" in report.render(fixtures_audit)
 
 
 def test_under_three_months_the_ratio_and_margin_rows_say_n_a(fixtures_audit):
@@ -69,8 +69,13 @@ def test_under_three_months_the_ratio_and_margin_rows_say_n_a(fixtures_audit):
     assert "EUR per month, current prices" in ok and "EUR per month" not in short
 
 
-def test_paypal_not_provided_names_the_eur_consequence_when_nonzero(fixtures_audit):
-    assert "      bank debits to PayPal (EUR 12.50) count as spending\n" in report.render(replace(fixtures_audit, missing=("paypal",), paypal_spending=Decimal("12.5")))
+def test_a_missing_paypal_export_is_named_only_when_bank_debits_prove_it(fixtures_audit):
+    no_paypal = tuple(f for f in fixtures_audit.files if f.dialect != "paypal")
+    proven = report.render(replace(fixtures_audit, files=no_paypal, paypal_spending=Decimal("12.5")))
+    assert ("   No PayPal export was given.\n"
+            "      Bank debits to PayPal (EUR 12.50) count as spending.\n") in proven
+    unproven = report.render(replace(fixtures_audit, files=no_paypal, paypal_spending=Decimal("0")))
+    assert "PayPal export" not in unproven
 
 
 def test_a_changed_price_shows_what_it_was(fixtures_audit):
@@ -90,7 +95,7 @@ def test_largest_payees_section_lists_spend_share_and_payments(fixtures_audit):
             "   amzn mktp de                       EUR 412.30   18.2%        14\n"
             "   2 more payees                       EUR 19.00    0.8%         2\n"
             "\n"
-            "   Refunds are netted; fixed costs and transfers are left out.\n") in page
+            "   Refunds reduce the amount spent.\n   This list leaves out fixed costs and transfers.\n") in page
     assert "5. Largest variable payees\n   none\n" in report.render(replace(fixtures_audit, payees=()))
 
 
@@ -102,7 +107,7 @@ def test_section_2_is_the_numbers_table(fixtures_audit):
 
 def test_numbers_put_values_in_one_column_and_the_recommendation_below(fixtures_audit):
     assert report.numbers(fixtures_audit) == [
-        "   check              3 issues move these numbers, see Logs",
+        "   check              3 issues change these numbers, see Logs",
         "",
         "   savings rate         -34.9%  below floor",
         "                                rec. min 10%, solid 15%, wealth 20%",
@@ -117,7 +122,7 @@ def test_numbers_put_values_in_one_column_and_the_recommendation_below(fixtures_
         "                          0.3%  test friend",
         "                          0.5%  2 more",
         "",
-        "   emergency fund          n/a  balances not read; aim 3-12 months",
+        "   emergency fund          n/a  no balances read. Aim for 3-12 months",
     ]
 
 

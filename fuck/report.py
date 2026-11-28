@@ -1,7 +1,8 @@
 """Terminal one-pager along the review agenda.
 
-Audit in, page out: formatting only, no arithmetic beyond rounding.
-A number the audit cannot compute prints as n/a with its reason.
+Audit in, page out. This module formats only and does no arithmetic
+beyond rounding.
+A number that the audit cannot compute prints as n/a with its reason.
 """
 
 from __future__ import annotations
@@ -14,14 +15,14 @@ from fuck.detect import MIN_MONTHS
 from fuck.normalize import NettingSummary
 
 WIDTH = 72
-STREAMS_SHOWN = 3  # the rest collapse into one "N more" line
+STREAMS_SHOWN = 3  # The rest collapse into one "N more" line.
 
 
 def _ascii(text: str) -> str:
     """Transliterate so the page stays ASCII-only (umlauts lose their dots).
 
-    NFKD cannot decompose "ß", so it is mapped to "ss" first; other
-    non-decomposable letters are still dropped.
+    NFKD cannot decompose "ß", so the code maps it to "ss" first.
+    The code still drops other letters that NFKD cannot decompose.
     """
     text = text.replace("ß", "ss")
     return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
@@ -40,8 +41,8 @@ def _eur(value: Decimal) -> str:
 def _netting_coverage(netting: NettingSummary) -> list[str]:
     lines = [
         f"   transfers: {plural(netting.pairs, 'pair')} ({netting.confirmed} confirmed by IBAN),"
-        f" {plural(netting.one_leg, 'one-leg move')}",
-        f"   unmatched transfer candidates: {len(netting.unmatched)}",
+        f" {plural(netting.one_leg, 'one-sided move')}",
+        f"   transfers with the other account not in the files: {len(netting.unmatched)}",
     ]
     for tx in netting.unmatched:
         amount = _eur(tx.amount_eur) if tx.amount_eur is not None else "n/a"
@@ -52,9 +53,8 @@ def _netting_coverage(netting: NettingSummary) -> list[str]:
 
 
 def _coverage(audit: Audit) -> list[str]:
-    sources = len({f.dialect for f in audit.files})
-    lines = [f"   {plural(len(audit.files), 'file')}, {plural(audit.rows, 'row')},"
-             f" {sources} of {sources + len(audit.missing)} sources"]
+    read = {f.dialect for f in audit.files}
+    lines = [f"   {plural(len(audit.files), 'file')}, {plural(audit.rows, 'row')}, {plural(len(read), 'format')}"]
     for f in audit.files:
         skipped = ", ".join(f"{reason} {n}" for reason, n in f.skipped.items())
         lines += [
@@ -70,20 +70,25 @@ def _coverage(audit: Audit) -> list[str]:
             lines.append(f"     rows without EUR amount: {sum(f.no_eur.values())} ({by_currency})")
         if not f.checked:
             lines.append("     not yet checked on a real file")
-    for name in audit.missing:
-        consequence = (f"bank debits to PayPal ({_eur(audit.paypal_spending)}) count as spending"
-                       if name == "paypal" and audit.paypal_spending else "its spending and income are absent")
-        lines += [f"   NOT PROVIDED  {name}:", f"      {consequence}"]
+    # The tool cannot know which accounts a person has.
+    # So it states the limit once.
+    # It names a missing export only when the files prove it.
+    lines += ["   Only these files are counted. An account that you did not",
+              "   export is absent from each number."]
+    if audit.paypal_spending and "paypal" not in read:
+        lines += ["   No PayPal export was given.",
+                  f"      Bank debits to PayPal ({_eur(audit.paypal_spending)}) count as spending."]
     if audit.ignored:
-        lines += ["   not read (folder holds other files):", *(f"      {_ascii(n):.60}" for n in audit.ignored)]
+        lines += ["   The tool skipped these items, which are not exports:",
+                  *(f"      {_ascii(n):.60}" for n in audit.ignored)]
     if audit.duplicates:
         lines.append(f"   {audit.duplicates} duplicates dropped")
     for a, b, start, end in audit.overlaps:
-        lines += [f"   possible double counting, {start} to {end}:",
+        lines += [f"   These files overlap, {start} to {end}, and may count twice:",
                   f"     {_ascii(a):.60}", f"     {_ascii(b):.60}"]
-    if audit.paypal_spending and "paypal" not in audit.missing:  # else the NOT PROVIDED line says it
+    if audit.paypal_spending and "paypal" in read:  # Otherwise the line above says it.
         lines.append(f"   bank debits to PayPal counted as spending: {_eur(audit.paypal_spending)}")
-    return [*lines, *_netting_coverage(audit.netting), "   balances not read: emergency fund n/a"]
+    return [*lines, *_netting_coverage(audit.netting), "   The tool reads no balances, so the emergency fund is n/a."]
 
 
 def _fixed(audit: Audit) -> list[str]:
@@ -94,13 +99,13 @@ def _fixed(audit: Audit) -> list[str]:
             lines.append(f"     was {_eur(-r.was_eur)} per month")
     if not audit.fixed:
         lines.append("   none detected")
-    if audit.ended:  # out of ratio and margin, so shown: dropping must not hide
+    if audit.ended:  # Ended rows stay out of ratio and margin, so show them. Dropping must not hide them.
         lines += ["", "   Ended, not counted in ratio or margin",
                   f"   {'payee':<28} {'signal':<14} {'last paid':<10} {'per month':>13}",
                   *(f"   {_ascii(r.payee):<28.28} {r.signal:<14} {r.ended!s:<10} {_eur(r.monthly_eur):>13}"
                     for r in audit.ended)]
-        # What stopped, in total, for both directions: news on costs never
-        # stands alone when pay stopped too.
+        # Show what stopped in total, for both directions.
+        # News on costs never stands alone when pay stopped too.
         for label, sign in (("Stopped costs:", -1), ("Stopped pay:", 1)):
             ended = [sign * r.monthly_eur for r in audit.ended if sign * r.sum_eur > 0]
             if ended:
@@ -108,10 +113,11 @@ def _fixed(audit: Audit) -> list[str]:
                 lines.append(f"   {label:<14} {_eur(per_month)} per month, {_eur(per_month * 12)} per year")
     lines.append("")
     if (months := audit.months.quantize(Decimal("0.1"))) < MIN_MONTHS:
-        lines.append(f"   Recurrence by interval needs {MIN_MONTHS} or more months;"
-                     f" this page covers {months}.")
-    return [*lines, "   Per month is the median of the last 3 payments, else the average.",
-            "   Quarterly and yearly payments are found only as standing orders."]
+        lines += [f"   Finding monthly payments from their dates needs {MIN_MONTHS} or more months.",
+                  f"   This page covers {months} months."]
+    return [*lines, "   Per month is the median (middle value) of the last 3 payments.",
+            "   Other fixed costs use the average per month.",
+            "   The tool finds quarterly and yearly payments only as standing orders."]
 
 
 def _payees(audit: Audit) -> list[str]:
@@ -120,7 +126,8 @@ def _payees(audit: Audit) -> list[str]:
     if not lines:
         return ["   none"]
     return [f"   {'payee':<30} {'spent':>14} {'share':>7} {'payments':>9}", *lines, "",
-            "   Refunds are netted; fixed costs and transfers are left out."]
+            "   Refunds reduce the amount spent.",
+            "   This list leaves out fixed costs and transfers."]
 
 
 def plural(n: int, word: str) -> str:
@@ -129,17 +136,19 @@ def plural(n: int, word: str) -> str:
 
 REC = {"savings rate": "rec. min 10%, solid 15%, wealth 20%",
         "fixed-cost ratio": "rec. max 30%, ceiling 50%, critical 65%"}
-NAME_WIDTH = 15  # income stream names; view.py draws its share bars from BAR_AT
+NAME_WIDTH = 15  # Width of income stream names. view.py draws its share bars from BAR_AT.
 BAR_AT = 48
 VALUE_END, WORDS_AT = 30, 32
 
 
 def numbers(audit: Audit, below=None, beside=None) -> list[str]:
-    """Section 2 as one table: label, value (ends column 30), words from column 32.
+    """Return section 2 as one table: label, value (ends column 30), words from column 32.
 
-    Under each KPI row sits its reading aid: below(label), by default the
-    recommendation as text. beside(share) returns a bar drawn at column BAR_AT
-    next to an income stream row (view.py); the printed page passes neither.
+    Under each KPI row sits its reading aid.
+    That aid is below(label), by default the recommendation as text.
+    beside(share) returns a bar drawn at column BAR_AT next to an income
+    stream row (view.py).
+    The printed page passes neither.
     """
     short = audit.months.quantize(Decimal("0.1")) < MIN_MONTHS
 
@@ -173,9 +182,9 @@ def numbers(audit: Audit, below=None, beside=None) -> list[str]:
         label = ""
     if not shown:
         lines.append(row(label, "n/a"))
-    lines += ["", row("emergency fund", "n/a", "balances not read; aim 3-12 months")]
+    lines += ["", row("emergency fund", "n/a", "no balances read. Aim for 3-12 months")]
     if n := len(audit.netting.unmatched) + len(audit.overlaps):
-        lines[:0] = [f"   check              {plural(n, 'issue')} {'moves' if n == 1 else 'move'} these numbers, see Logs", ""]
+        lines[:0] = [f"   check              {plural(n, 'issue')} {'changes' if n == 1 else 'change'} these numbers, see Logs", ""]
     return lines
 
 
@@ -187,7 +196,7 @@ def render(audit: Audit) -> str:
 
     lines = [
         "=" * WIDTH,
-        "F.U.C.K. -- audit one-pager",
+        "F.U.C.K.: audit one-pager",
         f"Period {audit.first} to {audit.last} ({audit.months.quantize(Decimal('0.1'))}"
         f" months), run {audit.run_date}",
         "=" * WIDTH,

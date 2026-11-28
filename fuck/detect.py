@@ -1,37 +1,47 @@
 """Fixed-cost detection: which payments recur.
 
-Rows group by sign and by mandate_ref when present (one SEPA mandate is
-one contract even when the payee text varies), else by payee_norm. A
-group recurs when a row's booking_type names a standing order, or when
-it has MONTHLY_MIN_HITS or more rows whose median gap between booked
-dates lies in MONTHLY_GAP_DAYS. A mandate alone is not a signal:
-aggregators (PayPal, Klarna, Amazon Pay) collect one-off purchases under
-one mandate. Quarterly and yearly cadence are a stated limitation.
-A running monthly-cadence group with three or more hits, or two equal
-ones, is priced at the median of its last three: the page says what a
-contract costs now, so a raise is not averaged away, while one odd hit
-(a bonus, an FX swing on a USD subscription, a one-off charge) cannot
-set the price. `was` reads only prices paid twice or more in a row:
-when the current price is the latest of them, `was` is the one before
-it. So an FX swing or a one-off never reads as a price change, a raise
-stays visible while its old price is in the window, and after two
-raises `was` is the price just before the current one. An ended group
-keeps the same price, so the page shows what it cost when it stopped.
-Every group without a monthly cadence divides the window sum by the covered
-months of the group's own account, so a short export inside a longer
-run is not spread thin.
+Rows group by sign and by mandate_ref when present, else by payee_norm.
+One SEPA mandate is one contract, even when the payee text varies.
+
+A group recurs in one of two cases.
+Case 1: the booking_type of a row names a standing order.
+Case 2: the group has MONTHLY_MIN_HITS or more rows, and the median gap
+between their booked dates lies in MONTHLY_GAP_DAYS.
+A mandate alone is no signal.
+Aggregators (PayPal, Klarna, Amazon Pay) collect one-off purchases
+under one mandate.
+Quarterly and yearly cadence are a stated limitation.
+
+The price of a running monthly-cadence group is the median of its last
+three hits.
+This applies to a group with three or more hits, or two equal ones.
+The page says what a contract costs now, so a raise is not averaged away.
+One odd hit (a bonus, an FX swing on a USD subscription, a one-off
+charge) cannot set the price.
+An ended group keeps the same price, so the page shows what it cost
+when it stopped.
+Every group without a monthly cadence divides the window sum by the
+covered months of the group's own account.
+So a short export inside a longer run is not spread thin.
+
+`was` reads only prices paid twice or more in a row.
+When the current price is the latest of them, `was` is the one before it.
+So an FX swing or a one-off never reads as a price change.
+A raise stays visible while its old price is in the window.
+After two raises, `was` is the price just before the current one.
 
 A group has ended when its last hit lies too long before the last
-booked date of that hit's account, so a shorter export or a move to
-another account does not end a contract: for a monthly group more than
-MONTHLY_GAP_DAYS[1] days, for a standing order more than the median gap
-between its own distinct order dates plus STANDING_ORDER_GRACE_DAYS
-(quarterly orders run too). A standing order with one order date has no
-gap to judge and never ends. `ended` carries the last hit's date;
-audit.py keeps ended groups out of ratio and margin and lists them,
-so dropping them is never silent.
+booked date of the account of that hit.
+So a shorter export, or a move to another account, does not end a contract.
+For a monthly group, "too long" means more than MONTHLY_GAP_DAYS[1] days.
+For a standing order, it means more than the median gap between its own
+distinct order dates plus STANDING_ORDER_GRACE_DAYS.
+Quarterly orders run too.
+A standing order with one order date has no gap to judge and never ends.
+`ended` carries the date of the last hit.
+audit.py keeps ended groups out of ratio and margin and lists them.
+So dropping them is never silent.
 """
-
 from __future__ import annotations
 
 from collections import defaultdict
@@ -45,22 +55,22 @@ from statistics import median
 from fuck.model import Transaction
 
 MONTHLY_MIN_HITS = 3
-MONTHLY_GAP_DAYS = (28, 35)        # inclusive, on the median gap between consecutive booked dates
-STANDING_ORDER = "dauerauftrag"    # casefolded substring of booking_type
-MIN_MONTHS = 3                     # shorter pages say interval detection lacks data
-STANDING_ORDER_GRACE_DAYS = 7      # added to a standing order's own median gap
+MONTHLY_GAP_DAYS = (28, 35)        # Inclusive. Applies to the median gap between consecutive booked dates.
+STANDING_ORDER = "dauerauftrag"    # Casefolded substring of booking_type.
+MIN_MONTHS = 3                     # A shorter page says interval detection lacks data.
+STANDING_ORDER_GRACE_DAYS = 7      # Added to the median gap of a standing order.
 
 
 @dataclass(frozen=True)
 class Recurring:
-    payee: str                     # payee_norm of the group's last row
-    signal: str                    # "standing order" or "monthly"
-    sum_eur: Decimal               # signed sum of the group's rows in the window
-    monthly_eur: Decimal           # current (or, once ended, last) price, else sum_eur / covered months
-    annual_eur: Decimal            # monthly_eur * 12
-    was_eur: Decimal | None = None # the price before the current one, when it changed
-    key: str = ""                  # group_key() of its rows
-    ended: date | None = None      # last hit's date when the group has stopped
+    payee: str                     # payee_norm of the last row of the group.
+    signal: str                    # "standing order" or "monthly".
+    sum_eur: Decimal               # Signed sum of the rows of the group in the window.
+    monthly_eur: Decimal           # Current price (last price once ended), else sum_eur divided by covered months.
+    annual_eur: Decimal            # monthly_eur times 12.
+    was_eur: Decimal | None = None # The price before the current one, when it changed.
+    key: str = ""                  # group_key() of its rows.
+    ended: date | None = None      # Date of the last hit when the group has stopped.
 
 
 def _monthly_cadence(rows: list[Transaction]) -> bool:
@@ -71,11 +81,14 @@ def _monthly_cadence(rows: list[Transaction]) -> bool:
 
 
 def _ended(signal: str, rows: list[Transaction], end: date) -> bool:
-    """rows sorted by date; end is the last booked date of the last hit's account."""
+    """Say if a group has ended. rows are sorted by date.
+
+    end is the last booked date of the account of the last hit.
+    """
     if signal == "monthly":
         return (end - rows[-1].booked_date).days > MONTHLY_GAP_DAYS[1]
-    # Only the order's own distinct dates set its cadence: two orders on one
-    # day or ad hoc transfers to the same payee must not shrink the gap.
+    # Only the distinct dates of the order set its cadence.
+    # Two orders on one day, or ad hoc transfers to the same payee, must not shrink the gap.
     days = sorted({tx.booked_date for tx in rows if STANDING_ORDER in tx.booking_type.casefold()})
     gaps = [(b - a).days for a, b in zip(days, days[1:])]
     return bool(gaps) and (end - days[-1]).days > median(gaps) + STANDING_ORDER_GRACE_DAYS
@@ -95,12 +108,13 @@ def group_key(tx: Transaction) -> str:
 
 def recurring(pool: Iterable[Transaction], months: Mapping[str, Decimal],
               ends: Mapping[str, date] | None = None) -> list[Recurring]:
-    """Recurring groups of EUR rows, largest annual amount first (ties: by payee).
+    """Return recurring groups of EUR rows, largest annual amount first (ties: by payee).
 
-    months maps each account to its covered months; a group spanning
-    several accounts divides by the longest, and never by less than 1.
-    ends maps each account to its last booked date; by default the
-    pool's own last date per account.
+    months maps each account to its covered months.
+    A group that spans several accounts divides by the longest,
+    and never by less than 1.
+    ends maps each account to its last booked date.
+    By default it is the last date of the pool for each account.
     """
     pool = list(pool)
     if ends is None:

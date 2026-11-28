@@ -1,19 +1,25 @@
 """Dialect registry: sniff a sample, then dispatch to its parser.
 
-Registry-only knowledge lives here -- explicit, no magic (no
-auto-discovery or plugin scanning). Per-source parsing rules live in
-each dialect module (fuck/dialects/revolut.py, ...). Error handling
-follows one rule: an unknown or changed dialect must name the file and show
-a format report rather than fail silently or guess a mapping.
+Only registry knowledge lives here.
+It is explicit, with no magic: no auto-discovery and no plugin scanning.
+Per-source parsing rules live in each dialect module
+(fuck/dialects/revolut.py, ...).
+Error handling follows one rule.
+An unknown or changed dialect must name the file and show a format
+report.
+It must never fail silently or guess a mapping.
 
-The format report (format_report) is what a new format needs and is safe
-to share: the header line as it is, each other value replaced by its
-shape (a letter becomes "a", a digit becomes "9"), XML element names
-kept and their text masked. The header is the first line without a
-digit that has three or more fields; lines above it (account holder,
-account number) are masked like data. A reader must still look the
-report over before sending it: a text line with three fields above the
-real header would be kept as it is.
+The format report (format_report) is what a new format needs.
+It is safe to share.
+It keeps the header line as it is.
+It replaces each other value by its shape: a letter becomes "a" and a
+digit becomes "9".
+It keeps XML element names and masks their text.
+The header is the first line without a digit that has three or more
+fields.
+Lines above it (account holder, account number) are masked like data.
+A reader must still look the report over before sending it.
+A text line with three fields above the real header would stay as it is.
 """
 
 from __future__ import annotations
@@ -26,8 +32,8 @@ from fuck.dialects import camt, paypal, revolut, tr
 from fuck.model import ParseResult
 
 SNIFF_BYTES = 4096
-PREVIEW_LINES = 8  # enough to reach a header that sits below a few account lines
-PREVIEW_CHARS = 600  # counts decoded characters, not bytes
+PREVIEW_LINES = 8  # Enough to reach a header that sits below a few account lines.
+PREVIEW_CHARS = 600  # Counts decoded characters, not bytes.
 _HEADER_FIELDS = 3
 
 REGISTRY: dict[str, types.ModuleType] = {
@@ -39,12 +45,15 @@ REGISTRY: dict[str, types.ModuleType] = {
 
 
 def labels() -> list[str]:
-    """The user-facing format names, in registry order: the one list every text builds from."""
+    """Return the user-facing format names in registry order.
+
+    Every text builds from this one list.
+    """
     return [dialect.INFO.label for dialect in REGISTRY.values()]
 
 
 class UnknownDialectError(Exception):
-    """Message names the file and carries its format report (line- and length-capped)."""
+    """The message names the file and carries its format report (capped by lines and length)."""
 
 
 def _mask(text: str) -> str:
@@ -52,7 +61,7 @@ def _mask(text: str) -> str:
 
 
 def format_report(sample: bytes) -> str:
-    """The first lines of a file with every value masked; see the module docstring."""
+    """Return the first lines of a file with every value masked. See the module docstring."""
     lines, header_kept = [], False
     for line in sample.decode("utf-8", errors="replace").splitlines()[:PREVIEW_LINES]:
         if line.lstrip().startswith("<"):
@@ -82,10 +91,10 @@ def parse_file(path: Path) -> ParseResult:
     if name is None:
         report = format_report(sample)
         if report.strip():
-            message = (f"Unrecognized dialect for {path.name}; "
-                       f"format report (values masked, safe to share):\n{report}")
+            message = (f"Unrecognized format for {path.name}. "
+                       f"Format report (values masked, safe to share):\n{report}")
         else:
-            message = f"Unrecognized dialect for {path.name}"
+            message = f"Unrecognized format for {path.name}"
         raise UnknownDialectError(message)
 
     return REGISTRY[name].parse(path)

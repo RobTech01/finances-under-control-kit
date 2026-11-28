@@ -1,9 +1,10 @@
 """Audit: read export files, check them all, compute what the page shows.
 
-All file I/O and arithmetic live here; nothing prints and nothing exits.
-report.render() formats an Audit, fuck/__main__.py maps it to streams
-and exit codes. Income and expenses aggregate flows + unmatched with an EUR
-amount; a refund lowers expenses, not income (see _refunded).
+All file I/O and arithmetic live here. Nothing prints and nothing exits.
+report.render() formats an Audit. fuck/__main__.py maps it to streams
+and exit codes. Income and expenses add up the flows and the unmatched
+rows that have an EUR amount. A refund lowers expenses, not income (see
+_refunded).
 """
 
 from __future__ import annotations
@@ -40,42 +41,44 @@ class FileFacts:
     first: date | None
     last: date | None
     rows: int
-    skipped: dict[str, int]          # reason -> rows, sorted by reason
-    no_eur: dict[str, int]           # currency -> rows without amount_eur
-    checked: bool                    # the format was read on a real file; False earns a Logs line
+    skipped: dict[str, int]          # Rows per reason, sorted by reason.
+    no_eur: dict[str, int]           # Rows without amount_eur, per currency.
+    checked: bool                    # True: the format was read on a real file. False adds a Logs line.
 
 
 @dataclass(frozen=True)
 class Audit:
     run_date: date
     files: tuple[FileFacts, ...]
-    missing: tuple[str, ...]         # dialects with no file in the input
-    ignored: tuple[str, ...]         # other names in folder arguments, dotfiles excluded
-    duplicates: int                  # rows dropped as duplicates across files
-    overlaps: tuple[tuple[str, str, date, date], ...]  # Revolut files of one account sharing dates
-    paypal_spending: Decimal         # bank debits to PayPal left counted as spending
-    rows: int                        # transactions after dedup; 0 means nothing to report
+    ignored: tuple[str, ...]         # Other names in folder arguments, without dotfiles.
+    duplicates: int                  # Rows dropped as duplicates across files.
+    overlaps: tuple[tuple[str, str, date, date], ...]  # Revolut files of one account that share dates.
+    paypal_spending: Decimal         # Bank debits to PayPal that stay counted as spending.
+    rows: int                        # Transactions after dedup. 0 means nothing to report.
     first: date | None
     last: date | None
-    months: Decimal                  # covered days / DAYS_PER_MONTH
+    months: Decimal                  # Covered days divided by DAYS_PER_MONTH.
     rate: Decimal | None
     rate_band: str
-    streams: dict[str, Decimal]      # payee_norm of credits -> share of their unrefunded part, largest first
+    streams: dict[str, Decimal]      # payee_norm of credits to the share of their unrefunded part, largest first.
     netting: NettingSummary
-    fixed: tuple[Recurring, ...]     # running recurring debits, largest annual cost first
+    fixed: tuple[Recurring, ...]     # Running recurring debits, largest annual cost first.
     fixed_ratio: Decimal | None
     fixed_band: str
-    margin: Decimal                  # recurring income - fixed costs, per month at current prices
+    margin: Decimal                  # Recurring income minus fixed costs, per month at current prices.
     payees: tuple[tuple[str, Decimal, Decimal, int], ...]  # (payee, EUR spent, share, payments)
-    ended: tuple[Recurring, ...] = ()  # stopped costs and pay, out of ratio and margin
+    ended: tuple[Recurring, ...] = ()  # Stopped costs and pay. They stay out of ratio and margin.
 
 
-PAYEES_SHOWN = 10  # the rest collapse into one "N more payees" line
+PAYEES_SHOWN = 10  # The rest collapse into one "N more payees" line.
 
 
 def _merchant(payee: str) -> str:
-    """Cut a card descriptor's order reference ("amzn mktp de*ab12" to
-    "amzn mktp de"); PayPal names the merchant after the star instead."""
+    """Cut the order reference from a card descriptor.
+
+    "amzn mktp de*ab12" becomes "amzn mktp de".
+    PayPal puts the merchant after the star instead.
+    """
     head, _, tail = (part.strip() for part in payee.partition("*"))
     if head == "paypal" and tail:
         return tail
@@ -88,14 +91,21 @@ def _key(tx: Transaction) -> str:
 
 
 def _refunded(flows: list[Transaction]) -> dict[int, Decimal]:
-    """EUR of each credit (by id) that undoes spending: a credit under the
-    _key of debits in the window, up to their sum, earliest credits first.
-    The rest stays income. Unnamed rows share no key, so they never
-    net. Friend pay-backs net too; that needs one payee name both
-    ways, as camt gives, while Revolut writes "To X" out and its
-    incoming wording is unverified. Flows only, as _payees nets:
-    an unmatched transfer candidate stays income or spending. A refund of
-    a fixed cost lowers spending too, though section 5 lists no fixed costs."""
+    """EUR of each credit (by id) that undoes spending.
+
+    A credit counts as a refund when it has the _key of debits in the
+    window. It counts up to their sum, earliest credits first.
+    The rest stays income.
+    Unnamed rows share no key, so they never net.
+    Friend pay-backs net too.
+    That needs one payee name in both directions, as camt gives.
+    Revolut writes "To X" for money out, and its wording for money in
+    is unverified.
+    Only flows net, as _payees nets only flows.
+    An unmatched transfer candidate stays income or spending.
+    A refund of a fixed cost lowers spending too,
+    although section 5 lists no fixed costs.
+    """
     left: dict[str, Decimal] = defaultdict(Decimal)
     for tx in flows:
         if tx.amount_eur < 0 and _key(tx):
@@ -110,9 +120,11 @@ def _refunded(flows: list[Transaction]) -> dict[int, Decimal]:
 
 
 def _payees(pool: list[Transaction], fixed: tuple[Recurring, ...]):
-    """Largest variable payees: spending outside fixed costs, grouped by
-    mandate, else by merchant, refunds netted; groups that net to income
-    drop out."""
+    """Largest variable payees: spending outside fixed costs.
+
+    Rows group by mandate, else by merchant, and refunds net off.
+    A group that nets to income drops out.
+    """
     fixed_keys = {r.key for r in fixed}
     groups: dict[str, list[Transaction]] = defaultdict(list)
     for tx in pool:
@@ -131,7 +143,7 @@ def _payees(pool: list[Transaction], fixed: tuple[Recurring, ...]):
 
 
 def _expand(paths: list[Path]) -> tuple[list[Path], list[str]]:
-    """Files to read, and names in folder arguments that are not exports."""
+    """Return the files to read and the names in folder arguments that are not exports."""
     files: list[Path] = []
     ignored: list[str] = []
     for path in paths:
@@ -178,7 +190,7 @@ def _months(first: date, last: date) -> Decimal:
 
 
 def audit(paths: list[Path], today: date | None = None) -> Audit:
-    """Parse every file first; raise InputError listing all failures."""
+    """Parse every file first. Raise InputError that lists all failures."""
     files, ignored = _expand(paths)
     results, failures = [], []
     for f in files:
@@ -204,11 +216,11 @@ def audit(paths: list[Path], today: date | None = None) -> Audit:
     acct_months = {acct: _months(min(d), max(d)) for acct, d in spans.items()}
     # Detection sees every credit at full amount, so a refund never removes a pay hit.
     found = recurring(pool, acct_months, {acct: max(d) for acct, d in spans.items()})
-    # A refund undoes spending, it is no income: each credit counts
-    # only with what is left after its refunded part. Pay is never a
-    # refund of a payment to the employer: a recurring credit series
-    # nets only where the same key also recurs as a cost, as refunds of
-    # a subscription do.
+    # A refund undoes spending and is no income.
+    # Each credit counts only with what is left after its refunded part.
+    # Pay is never a refund of a payment to the employer.
+    # A recurring credit series nets only where the same key also recurs
+    # as a cost, as refunds of a subscription do.
     pay = {r.key for r in found if r.sum_eur > 0} - {r.key for r in found if r.sum_eur < 0}
     refunded = _refunded([tx for tx in flows if not (tx.amount_eur > 0 and group_key(tx) in pay)])
     own = {id(tx): tx.amount_eur - refunded.get(id(tx), 0) for tx in pool if tx.amount_eur > 0}
@@ -223,30 +235,29 @@ def audit(paths: list[Path], today: date | None = None) -> Audit:
     last = max((tx.booked_date for tx in rows), default=None)
     rate = kpis.savings_rate(income, expenses)
     months = _months(first, last) if first else Decimal(0)
-    # A credit series that is wholly refunds is no pay.
+    # A credit series that is only refunds is no pay.
     found = [r for r in found if not (r.sum_eur > 0 and all(
         own[id(tx)] == 0 for tx in pool if tx.amount_eur > 0 and group_key(tx) == r.key))]
     ended = tuple(r for r in found if r.ended)
     running = [r for r in found if not r.ended]
     fixed = tuple(r for r in running if r.sum_eur < 0)
-    # Current monthly prices.
+    # Fixed costs at current monthly prices.
     fixed_costs = -sum((r.monthly_eur for r in fixed), Decimal("0"))
-    # Income per month divides by each account's own months, as detect.py
-    # does, so exports covering different spans stay on one basis.
+    # Income per month divides by the months of each account, as detect.py does.
+    # So exports that cover different spans stay on one basis.
     monthly_income = sum((own[id(tx)] / max(Decimal(1), acct_months[tx.account])
                           for tx in pool if tx.amount_eur > 0), Decimal("0"))
     recurring_income = sum((r.monthly_eur for r in running if r.sum_eur > 0), Decimal("0"))
-    # Pay at its current price when found, else all income.
+    # Use pay at its current price when found, else all income.
     # Ended pay counts as found, so a stopped salary never returns as income.
     pay_found = any(r.sum_eur > 0 for r in found)
     fixed_ratio = kpis.fixed_cost_ratio(fixed_costs, recurring_income if pay_found else monthly_income)
-    # Unmatched transfer candidates (a savings pocket, a top-up) are no payee;
-    # ended contracts are no variable spending either.
+    # Unmatched transfer candidates (a savings pocket, a top-up) are no payee.
+    # Ended contracts are no variable spending either.
     payees = _payees(flows, fixed + tuple(r for r in ended if r.sum_eur < 0))
     return Audit(
         run_date=today or date.today(),
         files=tuple(facts),
-        missing=tuple(d for d in dialects.REGISTRY if d not in {f.dialect for f in facts}),
         ignored=tuple(ignored),
         duplicates=sum(f.rows for f in facts) - len(rows),
         overlaps=_overlaps(facts),

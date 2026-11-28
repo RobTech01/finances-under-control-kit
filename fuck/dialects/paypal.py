@@ -1,52 +1,71 @@
-r"""PayPal dialect -- consumer activity export CSV.
+r"""PayPal dialect: the CSV export of the consumer activity.
 
-English-locale headers (`Date, Time, TimeZone,
-Name, Type, Status, Currency, Gross, Fee, Net, ..., Transaction ID, ...,
-Reference Txn ID, ..., Balance Impact`) but German-locale decimal-comma
-numbers -- `_decimal` enforces this shape rather than assuming it: the
-amount text (minus an optional leading `-`) must match
+The headers are English-locale:
+`Date, Time, TimeZone, Name, Type, Status, Currency, Gross, Fee, Net, ...,
+Transaction ID, ..., Reference Txn ID, ..., Balance Impact`.
+The numbers use the German locale, with a decimal comma.
+
+`_decimal` enforces this number shape and does not assume it.
+The amount text, minus an optional leading `-`, must match
 `\d{1,3}(\.\d{3})*(,\d+)?` (dot-thousands, comma-decimal) before any
-conversion happens, so anything else -- English dot-decimal (`32.00`),
-English comma-thousands (`1,234.56`), or garbage -- is rejected and the
-row is skipped `malformed`. This dialect really does fail loudly on its
-numbers now, never silently 100x/1000x wrong, because a same-header
-English-locale-numbers file trips the shape guard on its very first
-amount. The one residual gap is dates, not amounts: `Date` is parsed as
-`%d/%m/%Y` (day-first), so a hypothetical US-ordered export would
-silently swap day/month for any day value <= 12 (both readings are
-valid dates) instead of raising. That gap is self-covering in practice:
-a source that reorders its date fields also switches its number locale,
-and the shape guard above already fails loudly on the first amount in
-such a file. The German-locale HEADER variant of the same export
-(translated column names, same data) is added only when a real file
-demands it -- out of scope here; `sniffs` matches the English header
-only.
+conversion.
+The parser rejects anything else and skips the row as `malformed`.
+Rejected shapes: English dot-decimal (`32.00`), English comma-thousands
+(`1,234.56`), and garbage.
+So this dialect fails loudly on its numbers.
+A number is never silently 100x or 1000x wrong.
+A file with the same header and English-locale numbers trips the shape
+guard on its very first amount.
 
-The file is PayPal's full internal ledger: real merchant/P2P rows plus
-plumbing (funding legs like `Bank Deposit to PP Account`, currency
-conversions, authorization holds). Non-Completed rows are plumbing and
-authorization holds, so the state filter removes the noisiest rows and
-the rest -- including Completed
-plumbing such as `General Card Deposit` -- parses verbatim; classifying
-it is normalize.py's job, and it is identifiable by `Type` alone. `Net`
-is already PayPal's signed cash impact; `Fee` is NOT folded into it a
-second time here (unlike TR's separate fee/tax columns) -- `fee_deducted`
-only flags that `raw_amount` (`Gross`) differs from the cash impact, same
-net semantics as the other dialects. `Reference Txn ID` starting `B-` is
-a billing-agreement ID, PayPal's mandate analog.
+One gap remains, and it concerns dates, not amounts.
+The parser reads `Date` as `%d/%m/%Y` (day-first).
+A hypothetical US-ordered export would silently swap day and month for
+any day value up to 12, because both readings are valid dates.
+It would not raise an error.
+In practice, other code covers this gap.
+A source that reorders its date fields also switches its number locale.
+Then the shape guard above fails loudly on the first amount in the file.
 
-`tx_id` hashes `Transaction ID` alone -- model.py's rank-1 discriminator,
-and the one it names PayPal for explicitly: a source-native transaction
-code present and unique on every row. `account` (built
-from `Currency`, a cosmetic per-balance label) deliberately stays OUT of
-the hash: if PayPal ever relabels a currency display string, mixing it in
-would re-hash every row and break re-export dedup, the exact failure
-model.py's docstring warns about for Revolut's balance-based fallback.
-The Transaction ID alone is already stable across re-exports and globally
-unique, so nothing else is needed -- same rationale as tr.py's
-`transaction_id`-only hash.
+The German-locale HEADER variant of the same export has translated
+column names and the same data.
+It is out of scope here.
+Add it only when a real file demands it.
+`sniffs` matches the English header only.
+
+The file is the full internal ledger of PayPal.
+It holds real merchant and P2P rows plus plumbing.
+Plumbing means funding legs like `Bank Deposit to PP Account`,
+currency conversions and authorization holds.
+Non-Completed rows are plumbing and authorization holds.
+So the state filter removes the noisiest rows.
+The parser reads the other rows verbatim, including Completed plumbing
+such as `General Card Deposit`.
+normalize.py classifies them, and `Type` alone identifies them.
+
+`Net` is already the signed cash impact of PayPal.
+The parser does NOT fold `Fee` into it a second time.
+TR differs here, because it has separate fee and tax columns.
+`fee_deducted` only flags that `raw_amount` (`Gross`) differs from the
+cash impact.
+This is the same net meaning as in the other dialects.
+A `Reference Txn ID` that starts with `B-` is a billing-agreement ID.
+It is the mandate analog of PayPal.
+
+`tx_id` hashes `Transaction ID` alone.
+This is the rank-1 discriminator of model.py, which names PayPal for it
+explicitly.
+It is a source-native transaction code, present and unique on every row.
+`account` stays OUT of the hash on purpose.
+It is built from `Currency`, a cosmetic label for each balance.
+PayPal may relabel a currency display string.
+Mixing `account` into the hash would then re-hash every row and break
+re-export dedup.
+That is the exact failure that the model.py docstring warns about for
+the balance-based fallback of Revolut.
+The Transaction ID alone is already stable across re-exports and
+globally unique, so nothing else is needed.
+The `transaction_id`-only hash of tr.py has the same rationale.
 """
-
 from __future__ import annotations
 
 import csv
@@ -59,11 +78,12 @@ from fuck.model import Format, ParseResult, SkippedRow, Transaction, derive_tx_i
 
 _SNIFF_PREFIX = '"Date","Time","TimeZone","Name"'
 
-# Rank-1 discriminators (see model.py). "Type" is
-# deliberately NOT required (TR precedent, revolut.py's guard rationale
-# for "Balance"): a blank source label is still real money, and must be
-# counted (booking_type="") rather than skipped as malformed over a
-# cosmetic field.
+# These fields hold the rank-1 discriminators (see model.py).
+# "Type" is deliberately NOT required.
+# The tr and revolut dialects follow the same rule (revolut.py guards "Balance" alike).
+# A blank source label is still real money.
+# The parser must count it (booking_type="").
+# It must not skip the row as malformed over a cosmetic field.
 _REQUIRED_FIELDS = ("Date", "Net", "Currency", "Transaction ID", "Status")
 
 
@@ -71,28 +91,32 @@ INFO = Format("PayPal CSV", checked=True)
 
 
 def sniffs(sample: bytes) -> bool:
-    # utf-8-sig strips a leading UTF-8 BOM if present and reads BOM-less
-    # files identically; PayPal's own export is BOM-prefixed, so this
-    # matters here more than for the other dialects.
+    # utf-8-sig strips a leading UTF-8 BOM if present.
+    # It reads BOM-less files the same way.
+    # The export of PayPal itself has a BOM, so this matters here more than
+    # for the other dialects.
     text = sample.decode("utf-8-sig", errors="replace")
     first_line = text.splitlines()[0] if text else ""
     return first_line.startswith(_SNIFF_PREFIX)
 
 
-# German-locale amount shape: optional leading "-", 1-3 digits, then any
-# number of ".XXX" thousands groups, then an optional ",XXX..." decimal
-# part. Every money cell in the export matches this; English
-# dot-decimal ("32.00") and English comma-thousands ("1,234.56") do not.
+# German-locale amount shape: an optional leading "-", then 1-3 digits,
+# then any number of ".XXX" thousands groups, then an optional ",XXX..."
+# decimal part.
+# Every money cell in the export matches this shape.
+# English dot-decimal ("32.00") and English comma-thousands ("1,234.56") do not.
 _AMOUNT_SHAPE = re.compile(r"-?\d{1,3}(\.\d{3})*(,\d+)?")
 
 
 def _decimal(text: str) -> Decimal:
-    # Shape guard BEFORE conversion: reject anything that isn't
-    # dot-thousands/comma-decimal so a same-header English-locale file
-    # (dot-decimal, or comma-thousands/dot-decimal) fails loudly here
-    # instead of silently parsing 100x/1000x wrong. Only then strip the
-    # thousands dot (if any) and turn the decimal comma into a decimal
-    # point: "-1.234,56" -> "-1234.56".
+    # Shape guard BEFORE conversion.
+    # Reject anything that is not dot-thousands and comma-decimal.
+    # A file with the same header and English-locale numbers then fails
+    # loudly here.
+    # English-locale numbers are dot-decimal, or comma-thousands with dot-decimal.
+    # Without the guard, they would silently parse 100x or 1000x wrong.
+    # Only then strip the thousands dot (if any) and turn the decimal
+    # comma into a decimal point: "-1.234,56" becomes "-1234.56".
     if not _AMOUNT_SHAPE.fullmatch(text):
         raise InvalidOperation(f"not a German-locale decimal amount: {text!r}")
     return Decimal(text.replace(".", "").replace(",", "."))
@@ -109,12 +133,13 @@ def parse(path: Path) -> ParseResult:
                 skipped.append(SkippedRow(reason="malformed", raw=repr(row)))
                 continue
 
-            # Skip order is pinned: required-fields presence, then state,
-            # then per-cell parse guards below. A non-Completed row is
-            # skipped for its state before we ever judge its cells' shape
-            # -- state is the broader truth about the row (e.g. a Pending
-            # row with a garbage date still reports "state=Pending", never
-            # "malformed").
+            # The skip order is fixed: presence of required fields, then
+            # state, then the per-cell parse guards below.
+            # The parser skips a non-Completed row for its state before it
+            # judges the cell shapes.
+            # State is the broader truth about the row.
+            # Example: a Pending row with a garbage date still reports
+            # "state=Pending", never "malformed".
             status = row["Status"]
             if status != "Completed":
                 skipped.append(SkippedRow(reason=f"state={status}", raw=repr(row)))
@@ -140,11 +165,12 @@ def parse(path: Path) -> ParseResult:
             if fee != 0:
                 quality.append("fee_deducted")
 
-            # Item Title, Subject, Note, Reference Txn ID, Name, and Type
-            # are all non-required: DictReader gives a short row's missing
-            # trailing columns restval=None (not ""), and a narrower
-            # column set omits the key entirely -- row.get(...) or ""
-            # survives both without ever raising per row.
+            # Item Title, Subject, Note, Reference Txn ID, Name and Type
+            # are all non-required.
+            # DictReader gives the missing trailing columns of a short row
+            # restval=None (not "").
+            # A narrower column set omits the key entirely.
+            # row.get(...) or "" survives both without ever raising per row.
             memo = " / ".join(
                 dict.fromkeys(
                     t
@@ -166,9 +192,9 @@ def parse(path: Path) -> ParseResult:
             account = f"PayPal {currency}"
             tx_id = derive_tx_id("paypal", row["Transaction ID"])
 
-            # Gross and Net are both verbatim source cells for the same
-            # money; Net (required, so always present) is the fallback
-            # original when Gross is empty or missing.
+            # Gross and Net are both verbatim source cells for the same money.
+            # Net is required, so it is always present.
+            # It is the fallback original when Gross is empty or missing.
             raw_amount = row.get("Gross") or row["Net"]
 
             transactions.append(

@@ -1,11 +1,14 @@
 """Command line: python -m fuck audit [--html OUT] <file-or-folder>...
 
-Owns argv, output streams and exit codes:
-0 page on stdout, 1 no transactions found, 2 usage error, an
-unreadable file or an unwritable --html path ("fuck audit: cannot write
-<path>"; stderr only, no page). With --html OUT the same audit is
-written as a static window-style HTML page (fuck/view.py) instead of printed;
-the file is owner-only because it holds bank data.
+This module owns argv, output streams and exit codes.
+Exit 0: the page goes to stdout.
+Exit 1: no transactions found.
+Exit 2: usage error, an unreadable file, or an unwritable --html path.
+An unwritable path prints "fuck audit: cannot write <path>" on stderr
+and no page.
+With --html OUT, the audit becomes a static window-style HTML page
+(fuck/view.py) and is not printed.
+The file is owner-only because it holds bank data.
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ import os
 import sys
 
 if sys.version_info < (3, 10):  # before any import that needs 3.10 syntax
-    raise SystemExit(f"fuck needs Python 3.10 or newer; this is {sys.version_info[0]}.{sys.version_info[1]}."
+    raise SystemExit(f"fuck needs Python 3.10 or newer. This is {sys.version_info[0]}.{sys.version_info[1]}."
                      " See the README.")
 
 from pathlib import Path
@@ -27,7 +30,8 @@ _LABELS = dialects.labels()
 USAGE = f"""\
 usage: python -m fuck audit [--html OUT] <file-or-folder>...
 Reads {", ".join(_LABELS[:-1])} and {_LABELS[-1]}
-exports and prints a one-page audit to stdout; --html OUT writes it as a window page.
+exports and prints a one-page audit to stdout.
+--html OUT writes the audit as a window page instead.
 example: python -m fuck audit exports/2026-09/"""
 
 
@@ -56,7 +60,7 @@ def main(argv: list[str]) -> int:
         result = audit([Path(arg) for arg in paths])
     except InputError as e:
         n = plural(len(e.failures), "file")
-        print(f"fuck audit: {n} could not be read. No page printed.", file=sys.stderr)
+        print(f"fuck audit: cannot read {n}. No page printed.", file=sys.stderr)
         for failure in e.failures:
             print(f"\n{failure}", file=sys.stderr)
         print("\nFix or remove these files and run again. "

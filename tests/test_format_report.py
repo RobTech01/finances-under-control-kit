@@ -28,7 +28,7 @@ def _report(tmp_path, text, name="mystery.csv"):
 def test_header_line_is_kept_and_every_value_is_masked(tmp_path):
     message = _report(tmp_path, _CSV)
     assert message.startswith(
-        "Unrecognized dialect for mystery.csv; format report (values masked, safe to share):\n")
+        "Unrecognized format for mystery.csv. Format report (values masked, safe to share):\n")
     report = message.split("\n", 1)[1]
     assert report.splitlines() == [
         '"aaaaaaaaaaaa";"aaaaa aaaaaa"',

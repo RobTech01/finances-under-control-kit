@@ -1,19 +1,26 @@
 """camt.052 and camt.053 XML dialect (ISO 20022 account reports and statements).
 
-The first layout it read declares ISO-8859-1
-in the prolog; unsigned Amt + CdtDbtInd carry the sign; Sts=BOOK marks a
-real posting. AcctSvcrRef is the tx_id source (no balance fallback
-needed, unlike Revolut); when an entry has none (or a placeholder), a
-hash of the entry's own fields plus a repeat counter keeps identical
-same-day entries apart and stable across runs.
-Namespace is read from the parsed root's own tag, so the schema version
-pin lives in sniffs() alone. Schema versions differ in small ways this
-parser reads both ways: <Sts><Cd> or a flat <Sts>, BookgDt/Dt or
-BookgDt/DtTm, party names with or without the Pty wrapper. Skipped rows
-are counted, never silently dropped, and this parser never raises
-per-entry -- the document-level exceptions are a root that carries no
-namespace and a message that holds neither an account report nor a
-statement; both raise ET.ParseError instead of guessing.
+The first layout that the parser read declares ISO-8859-1 in the prolog.
+An unsigned Amt plus CdtDbtInd carry the sign.
+Sts=BOOK marks a real posting.
+AcctSvcrRef is the tx_id source.
+It needs no balance fallback, unlike Revolut.
+An entry may have no AcctSvcrRef, or a placeholder.
+Then a hash of the own fields of the entry plus a repeat counter keeps
+identical same-day entries apart and stable across runs.
+
+The parser reads the namespace from the tag of the parsed root.
+So the schema version pin lives in sniffs() alone.
+Schema versions differ in small ways.
+The parser reads both ways:
+<Sts><Cd> or a flat <Sts>, BookgDt/Dt or BookgDt/DtTm,
+and party names with or without the Pty wrapper.
+
+The parser counts skipped rows and never drops them silently.
+It never raises an error for a single entry.
+Two document-level cases raise ET.ParseError instead of guessing.
+Case 1: a root that carries no namespace.
+Case 2: a message that holds neither an account report nor a statement.
 """
 
 from __future__ import annotations
@@ -35,26 +42,26 @@ _MESSAGES = (("BkToCstmrAcctRpt", "Rpt"), ("BkToCstmrStmt", "Stmt"))
 
 _MREF_RE = re.compile(r"MREF: (\S+)")
 _CRED_RE = re.compile(r"CRED: (\S+)")
-# A Visa card debit names no creditor; its reference opens with the
-# merchant, then "<currency> <amount>" ("MUSTERSHOP BERLIN DE EUR 3,90
-# Umsatz vom 01.01.2026 Visa Hauptkarte"). The tail is required, so a
-# SEPA reference quoting an amount names no payee.
+# A Visa card debit names no creditor.
+# Its reference opens with the merchant, then "<currency> <amount>".
+# Example: "MUSTERSHOP BERLIN DE EUR 3,90 Umsatz vom 01.01.2026 Visa Hauptkarte".
+# The tail is required, so a SEPA reference that quotes an amount names no payee.
 _CARD_MERCHANT_RE = re.compile(
     r"(.+?)\s+[A-Z]{3}\s+\d[\d.]*,\d\d\b.*Umsatz vom\s+\d\d\.\d\d\.\d{4}\s+Visa", re.DOTALL
 )
 
 
-# Values banks write where no reference exists.
+# Values that banks write where no reference exists.
 _NO_REF = ("", "nonref", "notprovided")
 
 INFO = Format("camt.052 / camt.053 XML (ISO 20022)", checked=True)
 
 
 def sniffs(sample: bytes) -> bool:
-    # utf-8-sig strips a leading UTF-8 BOM if present; errors="replace"
-    # keeps this safe even when the 4096-byte sniff window cuts through
-    # non-ASCII bytes deeper in an ISO-8859-1 document -- the prolog and
-    # namespace URI we look for are always plain ASCII regardless.
+    # utf-8-sig strips a leading UTF-8 BOM if present.
+    # errors="replace" stays safe even when the 4096-byte sniff window
+    # cuts through non-ASCII bytes deeper in an ISO-8859-1 document.
+    # The prolog and the namespace URI that we look for are plain ASCII anyway.
     text = sample.decode("utf-8-sig", errors="replace").lstrip()
     return text.startswith("<?xml") and _NAMESPACE_RE.search(text) is not None
 
@@ -70,7 +77,7 @@ def _text(elem: ET.Element, path: str, ns: str) -> str | None:
 
 
 def _first(elem: ET.Element, ns: str, *paths: str) -> str | None:
-    """The first of several layouts' paths that is present."""
+    """Return the first path that is present, from the paths of several layouts."""
     return next((t for p in paths if (t := _text(elem, p, ns)) is not None), None)
 
 
@@ -79,9 +86,9 @@ def _raw(ntry: ET.Element) -> str:
 
 
 def parse(path: Path) -> ParseResult:
-    from fuck.dialects import REGISTRY  # lazy: the package imports this module
+    from fuck.dialects import REGISTRY  # Lazy import, because the package imports this module.
 
-    tree = ET.parse(path)  # honors the prolog's declared encoding
+    tree = ET.parse(path)  # Honors the encoding that the prolog declares.
     root = tree.getroot()
     if "{" not in root.tag:
         raise ET.ParseError(f"root element carries no namespace: {root.tag}")
@@ -95,21 +102,22 @@ def parse(path: Path) -> ParseResult:
         held = ", ".join(c.tag.rpartition("}")[2] for c in root) or "nothing"
         raise ET.ParseError(f"no BkToCstmrAcctRpt/Rpt or BkToCstmrStmt/Stmt in the document, it holds: {held}")
 
-    # Counts repeats of one unreferenced entry within this file only: identical
-    # unreferenced entries in different files get the same id and are dropped as
-    # duplicates, because they cannot be told from a re-export.
+    # Counts repeats of one unreferenced entry within this file only.
+    # Identical unreferenced entries in different files get the same id.
+    # The audit drops them as duplicates, because they look like a re-export.
     repeats: Counter[tuple[str, ...]] = Counter()
 
     for rpt in reports:
         iban = _text(rpt, "Acct/Id/IBAN", ns) or ""
-        # The BIC stands in for a missing name. Two exports of one account that
-        # name the servicer differently (name in one, BIC in the other) get
-        # different sources and do not dedup against each other.
+        # The BIC stands in for a missing name.
+        # Two exports of one account may name the servicer differently
+        # (name in one, BIC in the other).
+        # They get different sources and do not dedup against each other.
         svcr = (_first(rpt, ns, "Acct/Svcr/FinInstnId/Nm", "Acct/Svcr/FinInstnId/BIC",
                        "Acct/Svcr/FinInstnId/BICFI") or "").strip()
         first_token = svcr.split()[0] if svcr else ""
         source = first_token.lower() or "camt"
-        if first_token and source in REGISTRY:  # rules elsewhere key on source names
+        if first_token and source in REGISTRY:  # Rules elsewhere key on source names.
             source = f"camt-{source}"
 
         if not svcr:
@@ -122,7 +130,7 @@ def parse(path: Path) -> ParseResult:
         for ntry in rpt.findall(_qpath("Ntry", ns)):
             # 1. Sts checks.
             sts = _text(ntry, "Sts/Cd", ns)
-            if sts is None:  # older schemas: <Sts>BOOK</Sts>
+            if sts is None:  # Older schemas: <Sts>BOOK</Sts>.
                 flat = ntry.find(_qpath("Sts", ns))
                 sts = flat.text.strip() if flat is not None and flat.text and flat.text.strip() else None
             if sts is None:
@@ -144,7 +152,7 @@ def parse(path: Path) -> ParseResult:
             # 3. Required fields / malformed.
             amt_elem = ntry.find(_qpath("Amt", ns))
             cdt_dbt_ind = _text(ntry, "CdtDbtInd", ns)
-            # The calendar day as the bank wrote it; no timezone conversion.
+            # The calendar day as the bank wrote it, with no timezone conversion.
             bookg_dt = (_first(ntry, ns, "BookgDt/Dt", "BookgDt/DtTm") or "").strip()
 
             if (
@@ -168,13 +176,13 @@ def parse(path: Path) -> ParseResult:
                 continue
 
             if not amount.is_finite():
-                # Decimal("NaN") / Decimal("Infinity") parse without
-                # raising InvalidOperation above, but would poison
-                # sum(amount_eur) and every KPI built on it.
+                # Decimal("NaN") and Decimal("Infinity") parse without
+                # raising InvalidOperation above.
+                # They would poison sum(amount_eur) and every KPI built on it.
                 skipped.append(SkippedRow(reason="malformed", raw=_raw(ntry)))
                 continue
 
-            # 4. Sign -- must survive even when amount_eur ends up None.
+            # 4. Sign. It must survive even when amount_eur ends up None.
             is_debit = cdt_dbt_ind == "DBIT"
             if is_debit:
                 amount = -amount
@@ -189,18 +197,19 @@ def parse(path: Path) -> ParseResult:
                 amount_eur = None
                 quality.append("non_eur_unconverted")
 
-            # 7. memo -- verbatim join, no strip (bank pre-wraps in-band).
-            # Read before step 6, whose card fallback needs it.
+            # 7. memo: verbatim join, no strip (the bank pre-wraps in-band).
+            # Read it before step 6, because the card fallback of step 6 needs it.
             if txdtls is not None:
                 ustrd_elems = txdtls.findall(_qpath("RmtInf/Ustrd", ns))
                 memo = "".join(u.text or "" for u in ustrd_elems)
             else:
                 memo = ""
 
-            # 5. tx_id -- AcctSvcrRef is the rank-1 discriminator, else the
-            # entry's own fields; a repeat counter keeps two identical
-            # entries two rows. NtryRef joins the hash only: it is often a
-            # per-statement sequence number, so it is no id alone.
+            # 5. tx_id: AcctSvcrRef is the rank-1 discriminator.
+            # Else use the own fields of the entry.
+            # A repeat counter keeps two identical entries as two rows.
+            # NtryRef joins the hash only.
+            # It is often a per-statement sequence number, so it is no id alone.
             ref = (_text(ntry, "AcctSvcrRef", ns) or "").strip()
             if ref.lower() not in _NO_REF:
                 tx_id = derive_tx_id(source, iban, ref)
@@ -211,8 +220,8 @@ def parse(path: Path) -> ParseResult:
                 tx_id = derive_tx_id(*fields, str(repeats[fields]))
                 repeats[fields] += 1
 
-            # 6. payee_raw -- the *other* party, else a card reference's
-            # merchant, else AddtlNtryInf, else "".
+            # 6. payee_raw: the *other* party, else the merchant of a card
+            # reference, else AddtlNtryInf, else "".
             addtl_info = _text(ntry, "AddtlNtryInf", ns) or ""
             payee_raw = None
             if txdtls is not None:
@@ -223,8 +232,8 @@ def parse(path: Path) -> ParseResult:
                 payee_raw = card and card.group(1).strip()
             payee_raw = payee_raw or addtl_info
 
-            # 6b. counterparty_iban -- the other party's account, same
-            # direction rule as payee_raw.
+            # 6b. counterparty_iban: the account of the other party.
+            # It follows the same direction rule as payee_raw.
             counterparty_iban = None
             if txdtls is not None:
                 other_acct_path = (
@@ -235,13 +244,13 @@ def parse(path: Path) -> ParseResult:
                 counterparty_iban = _text(txdtls, other_acct_path, ns)
 
             # 8. booking_type.
-            # The BkTxCd fallback yields codes, not the German booking text, so
-            # the standing-order rule in detect.py ("dauerauftrag") does not
+            # The BkTxCd fallback yields codes, not the German booking text.
+            # So the standing-order rule in detect.py ("dauerauftrag") does not
             # fire for files that carry only codes.
             booking_type = (addtl_info or _text(ntry, "BkTxCd/Prtry/Cd", ns)
                             or _text(ntry, "BkTxCd/Domn/Fmly/Cd", ns) or "")
 
-            # 9. mandate_ref / creditor_id -- dedicated field, else memo regex.
+            # 9. mandate_ref and creditor_id: use the dedicated field, else the memo regex.
             mandate_ref = _text(txdtls, "Refs/MndtId", ns) if txdtls is not None else None
             if mandate_ref is None:
                 m = _MREF_RE.search(memo)

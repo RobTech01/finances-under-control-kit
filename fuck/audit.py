@@ -9,6 +9,8 @@ _refunded).
 
 from __future__ import annotations
 
+import re
+
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -54,6 +56,7 @@ class Audit:
     duplicates: int                  # Rows dropped as duplicates across files.
     overlaps: tuple[tuple[str, str, date, date], ...]  # Revolut files of one account that share dates.
     paypal_spending: Decimal         # Bank debits to PayPal that stay counted as spending.
+    unseen: tuple[tuple[str, Decimal], ...]  # (hint, EUR paid there) per format with no file.
     rows: int                        # Transactions after dedup. 0 means nothing to report.
     first: date | None
     last: date | None
@@ -155,6 +158,29 @@ def _expand(paths: list[Path]) -> tuple[list[Path], list[str]]:
                 continue
             (files if f.suffix.lower() in EXPORT_SUFFIXES else ignored).append(f)
     return files, [f.name for f in ignored]
+
+
+def _unseen(pool: list[Transaction], read: set[str]) -> tuple[tuple[str, Decimal], ...]:
+    """Find formats with no file that the rows still point at.
+
+    A format may carry a hint word. Debits whose payee holds that word
+    count as spending when the format has no file, so the report names
+    the missing export and the amount.
+    """
+    found = []
+    for name, dialect in dialects.REGISTRY.items():
+        hint = dialect.INFO.hint
+        if not hint or name in read:
+            continue
+        # A whole word only: "Revolution" is no hint.
+        # PayPal funding is left out, because the PayPal line names it.
+        word = re.compile(rf"\b{re.escape(hint)}\b", re.IGNORECASE)
+        paid = -sum((tx.amount_eur for tx in pool
+                     if tx.amount_eur < 0 and word.search(tx.payee_raw) and not is_paypal_funding(tx)),
+                    Decimal("0"))
+        if paid:
+            found.append((hint, paid))
+    return tuple(found)
 
 
 def _facts(path: Path, result) -> FileFacts:
@@ -270,6 +296,7 @@ def audit(paths: list[Path], today: date | None = None) -> Audit:
         duplicates=sum(f.rows for f in facts) - len(rows),
         overlaps=_overlaps(facts),
         paypal_spending=-sum((tx.amount_eur for tx in pool if is_paypal_funding(tx)), Decimal("0")),
+        unseen=_unseen(pool, {f.dialect for f in facts}),
         rows=len(rows),
         first=first,
         last=last,

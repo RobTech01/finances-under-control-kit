@@ -135,3 +135,33 @@ def test_an_n26_row_naming_an_exported_account_is_an_own_account_transfer(tmp_pa
     assert a.netting.moves == {"N26 to Testbank 3000": Decimal("120.00"), "N26 to DKB 4931": Decimal("80.00")}
     assert (a.netting.pairs, a.netting.one_leg, a.netting.unmatched) == (0, 2, [])
     assert a.rate == Decimal(1960) / Decimal(2000)  # only the 10 and the 30 are spending
+
+
+_NO_REVOLUT = ("   No Revolut export was given.\n"
+               "      Payments to Revolut (EUR 250.00) count as spending.\n")
+
+
+def test_payments_to_a_format_with_no_file_name_the_missing_export(tmp_path):
+    """A format may carry a hint word. A payee with that word, and no file
+    of that format, proves that an export is missing."""
+    camt = _camt(tmp_path,
+                 ("200.00", "DBIT", "2026-03-02", "Cdtr", "Revolut**1234 Dublin", "DE02120300000000202051"),
+                 ("50.00", "DBIT", "2026-03-09", "Cdtr", "REVOLUT TOP-UP", "DE02120300000000202051"),
+                 ("30.00", "DBIT", "2026-03-10", "Cdtr", "SYNTH SHOP", "DE02120300000000202051"))
+    assert _NO_REVOLUT in render(_run(camt))
+
+
+def test_no_hint_line_without_such_a_payment_or_with_the_file_present(tmp_path):
+    camt = _camt(tmp_path, ("30.00", "DBIT", "2026-03-10", "Cdtr", "SYNTH SHOP", "DE02120300000000202051"))
+    assert "No Revolut export" not in render(_run(camt))
+    shared = audit([Path(__file__).parent / "fixtures"], today=date(2026, 10, 4))
+    assert "No Revolut export" not in render(shared)  # the Revolut files are there
+
+
+def test_the_hint_matches_a_whole_word_and_never_a_paypal_payment_twice(tmp_path):
+    camt = _camt(tmp_path,
+                 ("40.00", "DBIT", "2026-03-02", "Cdtr", "REVOLUTION BAR", "DE02120300000000202051"),
+                 ("25.00", "DBIT", "2026-03-03", "Cdtr", "PayPal Europe Revolut", "DE02120300000000202051"),
+                 ("10.00", "DBIT", "2026-03-04", "Cdtr", "Revolut**1234 Dublin", "DE02120300000000202051"))
+    page = render(_run(camt))
+    assert "      Payments to Revolut (EUR 10.00) count as spending.\n" in page

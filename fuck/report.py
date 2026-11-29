@@ -77,6 +77,9 @@ def _coverage(audit: Audit) -> list[str]:
     if audit.paypal_spending and "paypal" not in read:
         lines += ["   No PayPal export was given.",
                   f"      Bank debits to PayPal ({_eur(audit.paypal_spending)}) count as spending."]
+    for name, paid in audit.unseen:
+        lines += [f"   No {name} export was given.",
+                  f"      Payments to {name} ({_eur(paid)}) count as spending."]
     if audit.ignored:
         lines += ["   The tool skipped these items, which are not exports:",
                   *(f"      {_ascii(n):.60}" for n in audit.ignored)]

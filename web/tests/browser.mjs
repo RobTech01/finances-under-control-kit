@@ -325,7 +325,7 @@ await check("f. an unrecognised file shows its message and a masked format repor
   assert(!/secretvalue|12345|anothersecret/.test(mask), `the report shows a value: ${mask}`);
   assert(/^[a9,]+$/.test(mask.split("\n")[1]), `the data line is not masked: ${mask}`);
   assert((await row.textContent()).includes("Read it before you share it."), "the row text is not the new text");
-  assert((await row.getByRole("link", { name: "Report by email" }).getAttribute("href")).startsWith("mailto:[E-MAIL]?subject="), "no mail link");
+  assert((await row.getByRole("link", { name: "Report by email" }).getAttribute("href")).match(/^mailto:[^?]+@[^?]+\?subject=/), "no mail link");
   assert(await button(pg, "files", "Create report").isDisabled(), "Create report is enabled with a bad file");
   await row.getByRole("button", { name: "Copy format report" }).click();
   await pg.waitForFunction(() => document.querySelector(".row.bad [role=status]").textContent === "Copied.");
@@ -521,10 +521,10 @@ await check("r. the report frame has the height of its content on the Numbers an
   await t.done();
 });
 
-await check("s. the footer holds a mail link with the placeholder, the build and the warning", async () => {
+await check("s. the footer holds a mail link with the contact address, the build and the warning", async () => {
   const t = await session();
   const href = await t.pg.locator("#mail-link").getAttribute("href");
-  assert(href.startsWith("mailto:[E-MAIL]?subject=") && href.includes("aaaaaaa") && href.includes("Never%20send%20real%20bank%20data.%20Use%20the%20format%20report."), href);
+  assert(/^mailto:[^?]+@[^?]+\?subject=/.test(href) && href.includes("aaaaaaa") && href.includes("Never%20send%20real%20bank%20data.%20Use%20the%20format%20report."), href);
   await t.done();
 });
 
@@ -566,7 +566,7 @@ await check("w. the German pages say Zurück zur Seite and make no claim for the
   for (const page of ["impressum.html", "datenschutz.html"]) {
     await t.pg.goto(`${t.base}/${page}`);
     const text = await t.pg.locator("main").textContent();
-    assert(text.includes("Zurück zur Seite") && text.includes("[NAME]") && !/nicht-kommerzielle|non-commercial/.test(text), `${page}: ${text.slice(0, 80)}`);
+    assert(text.includes("Zurück zur Seite") && !text.includes("[NAME]") && !text.includes("[ANSCHRIFT]") && !/nicht-kommerzielle|non-commercial/.test(text), `${page}: ${text.slice(0, 80)}`);
   }
   await t.done();
 });

@@ -37,7 +37,7 @@ _REQUIRED_FIELDS = (
 )
 
 
-INFO = Format("Revolut CSV", checked=False)
+INFO = Format("Revolut CSV", checked=False, hint="Revolut")  # card top-ups show the name
 
 
 def sniffs(sample: bytes) -> bool:

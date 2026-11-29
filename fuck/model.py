@@ -36,9 +36,15 @@ class Format:
     ``checked`` is True only after the parser has read a real file of
     that source.
     The report flags every file of an unchecked format.
+
+    ``hint`` is a word that the rows of other accounts show as payee
+    when money goes to this source. With such rows and no file of this
+    format, the report names the missing export. Leave it empty when
+    the word is no proof (a transfer that shows the holder's own name).
     """
     label: str
     checked: bool
+    hint: str = ""
 
 
 @dataclass(frozen=True, slots=True)

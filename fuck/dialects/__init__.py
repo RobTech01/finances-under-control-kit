@@ -10,20 +10,20 @@ report.
 It must never fail silently or guess a mapping.
 
 The format report (format_report) is what a new format needs.
-It is safe to share.
 It keeps the header line as it is.
 It replaces each other value by its shape: a letter becomes "a" and a
 digit becomes "9".
 It keeps XML element names and masks their text.
-The header is the first line without a digit that has three or more
-fields.
+The header is the first wide text line that a data row follows (see
+_is_header).
 Lines above it (account holder, account number) are masked like data.
-A reader must still look the report over before sending it.
-A text line with three fields above the real header would stay as it is.
+A reader must still look the report over before sending it: the rule
+is a guess about the file, not a proof.
 """
 
 from __future__ import annotations
 
+import csv
 import re
 import types
 from pathlib import Path
@@ -34,7 +34,7 @@ from fuck.model import ParseResult
 SNIFF_BYTES = 4096
 PREVIEW_LINES = 8  # Enough to reach a header that sits below a few account lines.
 PREVIEW_CHARS = 600  # Counts decoded characters, not bytes.
-_HEADER_FIELDS = 3
+_HEADER_FIELDS = 5
 
 REGISTRY: dict[str, types.ModuleType] = {
     "revolut": revolut,
@@ -62,14 +62,31 @@ def _mask(text: str) -> str:
     return re.sub(r"\d", "9", re.sub(r"[^\W\d_]", "a", text))
 
 
+def _is_header(line: str, after: list[str]) -> bool:
+    """Tell if a line is the column header: wide text that a data row follows.
+
+    A header has no digit and at least _HEADER_FIELDS fields. The next
+    line that is not blank has the same number of fields and holds a
+    digit. An account holder line fails this test: it is narrow, or no
+    data row of the same width follows it.
+    """
+    if re.search(r"\d", line):
+        return False
+    delimiter = max(";,\t|", key=line.count)
+    if line.count(delimiter) < _HEADER_FIELDS - 1:
+        return False
+    following = next((row for row in after if row.strip()), "")
+    return following.count(delimiter) == line.count(delimiter) and bool(re.search(r"\d", following))
+
+
 def format_report(sample: bytes) -> str:
     """Return the first lines of a file with every value masked. See the module docstring."""
+    rows = sample.decode("utf-8-sig", errors="replace").splitlines()[:PREVIEW_LINES]
     lines, header_kept = [], False
-    for line in sample.decode("utf-8-sig", errors="replace").splitlines()[:PREVIEW_LINES]:
+    for n, line in enumerate(rows):
         if line.lstrip().startswith("<"):
             line = re.sub(r">([^<]+)<", lambda m: f">{_mask(m.group(1))}<", line)
-        elif (not header_kept and not re.search(r"\d", line)
-              and max(line.count(d) for d in ";,\t|") >= _HEADER_FIELDS - 1):
+        elif not header_kept and _is_header(line, rows[n + 1:]):
             header_kept = True
         else:
             line = _mask(line)
@@ -80,8 +97,11 @@ def format_report(sample: bytes) -> str:
 
 def sniff(sample: bytes) -> str | None:
     for name, dialect in REGISTRY.items():
-        if dialect.sniffs(sample):
-            return name
+        try:
+            if dialect.sniffs(sample):
+                return name
+        except csv.Error:  # Python 3.10 raises on a NUL byte: a binary file is no export.
+            continue
     return None
 
 
@@ -94,7 +114,7 @@ def parse_file(path: Path) -> ParseResult:
         report = format_report(sample)
         if report.strip():
             message = (f"Unrecognized format for {path.name}. "
-                       f"Format report (values masked, safe to share):\n{report}")
+                       f"Format report (values masked, read it before you share it):\n{report}")
         else:
             message = f"Unrecognized format for {path.name}"
         raise UnknownDialectError(message)

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src blob:; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1f1f1f" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="app.css">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Finances Under Control Kit</title>
+</head>
+<body data-build="__BUILD__" data-runtime-bytes="__RUNTIME_BYTES__">
+<div class="shell">
+<main id="app">
+<p id="net-status" class="small net" role="status"></p>
+<div id="fail" class="fail" role="alert"></div>
+<noscript><p class="p">This page needs JavaScript to read your files on this device.</p></noscript>
+<input id="picker" type="file" multiple hidden aria-label="Choose files" accept="text/csv,application/xml,text/xml,application/zip,.csv,.xml,.zip">
+
+<section id="v-first" data-view="first" aria-labelledby="t-first">
+<p class="name">Finances Under Control Kit</p>
+<h1 id="t-first" class="lead" tabindex="-1">See your savings rate and fixed costs from your bank exports.</h1>
+<p class="p">Files stay on this device. No upload, no account.</p>
+<button class="btn blue" type="button" data-act="pick">Choose files</button>
+<button class="lnk" type="button" data-act="guide">How do I get my exports?</button>
+<button class="lnk" type="button" data-act="sample">Try sample data</button>
+</section>
+
+<section id="v-guide" data-view="guide" aria-labelledby="t-guide" hidden>
+<button class="lnk" type="button" data-act="back">Back</button>
+<h1 id="t-guide" class="title" tabindex="-1">How do I get my exports?</h1>
+<h2 class="step"><i>1</i>Tick your banks</h2>
+<fieldset class="ticks"><legend class="sr">Your banks</legend><div id="g-ticks"></div></fieldset>
+<h2 class="step"><i>2</i>Add one export per bank</h2>
+<div id="g-cards" class="rows"></div>
+<h2 class="step"><i>3</i>Create the report</h2>
+<ul id="g-warn" class="warn" role="status"></ul>
+<button id="g-create" class="btn blue" type="button" data-act="create">Create report</button>
+<button id="g-review" class="lnk" type="button" data-act="files" hidden>Review your files</button>
+</section>
+
+<section id="v-files" data-view="files" aria-labelledby="t-files" hidden>
+<h1 id="t-files" class="title" tabindex="-1">Your files</h1>
+<ul id="f-rows" class="rows"></ul>
+<ul id="f-warn" class="warn" role="status"></ul>
+<button id="f-create" class="btn blue" type="button" data-act="create">Create report</button>
+<button class="btn" type="button" data-act="pick">Add more files</button>
+<button class="lnk" type="button" data-act="guide">How do I get my exports?</button>
+</section>
+
+<section id="v-working" data-view="working" aria-labelledby="t-working" hidden>
+<div class="work" role="status">
+<h1 id="t-working" class="title" tabindex="-1"></h1>
+<progress id="w-bar" max="100" aria-label="Progress" hidden></progress>
+<p id="w-note" class="p"></p>
+</div>
+</section>
+
+<section id="v-report" data-view="report" aria-labelledby="t-report" hidden>
+<h1 id="t-report" class="sr" tabindex="-1">Report</h1>
+<div class="actions">
+<button class="btn" type="button" data-act="new">New report</button>
+<button class="btn blue" type="button" data-act="share">Share as text</button>
+</div>
+<p id="r-status" class="small" role="status"></p>
+<textarea id="r-text" class="share" readonly hidden aria-label="Report as text"></textarea>
+<iframe id="r-frame" class="frame" title="Report" sandbox="allow-same-origin"></iframe>
+<p class="small">Closing this tab clears the report.</p>
+<div id="r-install" class="hint" hidden>
+<span>To keep this page: tap Share, then Add to Home Screen.</span>
+<button class="lnk" type="button" data-act="dismiss">Dismiss</button>
+</div>
+</section>
+</main>
+<footer>
+<nav aria-label="Legal and help">
+<a href="impressum.html">Impressum</a>
+<a href="datenschutz.html">Datenschutz</a>
+<a href="https://github.com/RobTech01/finances-under-control-kit" target="_blank" rel="noopener">Source code</a>
+<a id="report-link" href="https://github.com/RobTech01/finances-under-control-kit/issues/new?title=Problem%20report&amp;body=Build%3A%20__BUILD__%0A%0ANever%20paste%20real%20bank%20data.%20Use%20the%20format%20report.%0A%0AWhat%20happened%3A%20" target="_blank" rel="noopener">Report a problem</a>
+<a id="mail-link" href="mailto:[E-MAIL]?subject=Problem%20report%20__BUILD__&amp;body=Never%20send%20real%20bank%20data.%20Use%20the%20format%20report.">Report by email</a>
+</nav>
+<p class="small">Build <code id="build">__BUILD__</code></p>
+<p class="small">No financial advice. No warranty (GPL-3.0).</p>
+</footer>
+</div>
+<script src="app.js" defer></script>
+</body>
+</html>

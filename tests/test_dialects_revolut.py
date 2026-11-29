@@ -165,12 +165,12 @@ def test_truncated_row_is_malformed(tmp_path):
 
 def test_unknown_dialect_error_names_file_and_previews(tmp_path):
     mystery = tmp_path / "mystery.csv"
-    mystery.write_text("Datum;Betrag;Zweck\n1;2;x\n", encoding="utf-8")
+    mystery.write_text("Datum;Betrag;Zweck;Konto;Art\n1;2;x;y;z\n", encoding="utf-8")
     with pytest.raises(dialects.UnknownDialectError) as exc_info:
         dialects.parse_file(mystery)
     message = str(exc_info.value)
     assert mystery.name in message
-    assert "Datum;Betrag;Zweck" in message
+    assert "Datum;Betrag;Zweck;Konto;Art" in message
 
 
 @pytest.mark.parametrize("content", ["", " \n\t\n"])

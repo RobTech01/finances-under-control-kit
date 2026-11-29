@@ -9,3 +9,7 @@ venv/
 exports/
 *.html
 !tests/golden/*.html
+!web/*.html
+
+# Build output of the phone page
+dist/

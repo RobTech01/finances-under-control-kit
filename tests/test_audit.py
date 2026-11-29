@@ -87,7 +87,7 @@ def test_main_bad_file_exits_2_with_no_page(tmp_path, capsys):
     assert out == ""
     assert err == (
         "fuck audit: cannot read 1 file. No page printed.\n\n"
-        "Unrecognized format for bad1.csv. Format report (values masked, safe to share):\na,a\n9,9\n\n"
+        "Unrecognized format for bad1.csv. Format report (values masked, read it before you share it):\na,a\n9,9\n\n"
         "Fix or remove these files and run again. Unzip a ZIP from your bank first.\n"
     )
 

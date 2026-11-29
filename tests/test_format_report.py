@@ -1,4 +1,4 @@
-"""An unrecognised file yields a report that is safe to share.
+"""An unrecognised file yields a report with every value masked.
 
 The report keeps what a new format needs (the header line, the shape of
 each value, XML element names) and no value from the file.
@@ -12,8 +12,8 @@ _CSV = (
     '"Kontoinhaber";"Erika Muster"\n'
     '"Konto";"DE89370400440532013000"\n'
     "\n"
-    "Buchungstag;Empfaenger;Verwendungszweck;Betrag (EUR)\n"
-    "01.02.2026;Mustershop GmbH;Rechnung 4711;-12,34\n"
+    "Buchungstag;Empfaenger;Verwendungszweck;Betrag (EUR);Waehrung\n"
+    "01.02.2026;Mustershop GmbH;Rechnung 4711;-12,34;EUR\n"
 )
 
 
@@ -28,14 +28,14 @@ def _report(tmp_path, text, name="mystery.csv"):
 def test_header_line_is_kept_and_every_value_is_masked(tmp_path):
     message = _report(tmp_path, _CSV)
     assert message.startswith(
-        "Unrecognized format for mystery.csv. Format report (values masked, safe to share):\n")
+        "Unrecognized format for mystery.csv. Format report (values masked, read it before you share it):\n")
     report = message.split("\n", 1)[1]
     assert report.splitlines() == [
         '"aaaaaaaaaaaa";"aaaaa aaaaaa"',
         '"aaaaa";"aa99999999999999999999"',
         "",
-        "Buchungstag;Empfaenger;Verwendungszweck;Betrag (EUR)",
-        "99.99.9999;aaaaaaaaaa aaaa;aaaaaaaa 9999;-99,99",
+        "Buchungstag;Empfaenger;Verwendungszweck;Betrag (EUR);Waehrung",
+        "99.99.9999;aaaaaaaaaa aaaa;aaaaaaaa 9999;-99,99;aaa",
     ]
 
 
@@ -45,9 +45,9 @@ def test_no_letter_or_digit_of_a_value_survives(tmp_path):
         assert value not in report
 
 
-def test_only_the_first_text_line_with_three_or_more_fields_counts_as_header(tmp_path):
-    report = _report(tmp_path, "Name;Ort;Zweck\nErika;Berlin;Miete\n").split("\n", 1)[1]
-    assert report.splitlines() == ["Name;Ort;Zweck", "aaaaa;aaaaaa;aaaaa"]
+def test_a_narrow_text_line_is_masked_and_never_taken_as_the_header(tmp_path):
+    report = _report(tmp_path, "Name;Ort;Zweck\nErika;Berlin;Miete 3\n").split("\n", 1)[1]
+    assert report.splitlines() == ["aaaa;aaa;aaaaa", "aaaaa;aaaaaa;aaaaa 9"]
 
 
 def test_xml_keeps_element_names_and_masks_their_text(tmp_path):
@@ -69,4 +69,42 @@ def test_report_is_capped_in_lines_and_characters(tmp_path):
 
 def test_a_bom_does_not_show_in_the_report():
     from fuck.dialects import format_report
-    assert format_report("﻿\"a\",\"b\",\"c\"\n1,2,3\n".encode("utf-8")).startswith('"a","b","c"')
+    sample = "\ufeff" + '"a","b","c","d","e"\n1,2,3,4,5\n'
+    assert format_report(sample.encode("utf-8")).startswith('"a","b","c","d","e"')
+
+
+def test_a_binary_file_is_unrecognised_and_never_a_crash(tmp_path):
+    """Python 3.10 raises csv.Error on a NUL byte. A sniff must answer no."""
+    blob = b"PK\x03\x04\x00\x00\x00\x00" + bytes(range(256)) * 4
+    assert dialects.sniff(blob) is None
+    path = tmp_path / "photo.zip"
+    path.write_bytes(blob)
+    with pytest.raises(dialects.UnknownDialectError):
+        dialects.parse_file(path)
+
+
+def test_lines_above_the_header_are_masked_even_when_they_look_like_text_fields(tmp_path):
+    """An account holder line has no digit and may end in a delimiter.
+    Only a wide line that the data rows follow counts as the header."""
+    text = ('"Kontoinhaber:";"Erika Muster";\n'
+            '"Bank";"Testbank";"Filiale Nord";\n'
+            "Buchungstag;Empfaenger;Verwendungszweck;Betrag;Waehrung\n"
+            "01.02.2026;Mustershop GmbH;Rechnung;-12,34;EUR\n")
+    report = _report(tmp_path, text).split("\n", 1)[1]
+    assert report.splitlines() == [
+        '"aaaaaaaaaaaa:";"aaaaa aaaaaa";',
+        '"aaaa";"aaaaaaaa";"aaaaaaa aaaa";',
+        "Buchungstag;Empfaenger;Verwendungszweck;Betrag;Waehrung",
+        "99.99.9999;aaaaaaaaaa aaaa;aaaaaaaa;-99,99;aaa",
+    ]
+
+
+def test_a_wide_text_line_with_no_data_row_after_it_is_masked(tmp_path):
+    text = "Name;Ort;Strasse;Land;Beruf\nNur;eine;Zeile\n"
+    report = _report(tmp_path, text).split("\n", 1)[1]
+    assert report.splitlines() == ["aaaa;aaa;aaaaaaa;aaaa;aaaaa", "aaa;aaaa;aaaaa"]
+
+
+def test_the_message_asks_the_reader_to_check_before_sharing(tmp_path):
+    assert _report(tmp_path, _CSV).startswith(
+        "Unrecognized format for mystery.csv. Format report (values masked, read it before you share it):\n")

@@ -45,15 +45,14 @@ RUNTIME_SHA256 = {
     "pyodide-lock.json": "5dc2fc119108bc148c7457dc86e7675b5c87e1cafd420b9c34c1eaef7b36c010",
 }
 # The files that one page load requests. pyodide.js loads pyodide.asm.mjs.
-RUNTIME_FILES = ("pyodide.js", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json")
+RUNTIME_FILES = tuple(RUNTIME_SHA256)
 # The page counts the bytes of these files for its progress bar. The loader imports the others as code.
 COUNTED_FILES = ("pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json")
 
 PAGES = ("index.html", "impressum.html", "datenschutz.html")
 WEB_FILES = (*PAGES, "app.js", "app.css", "sw.js", "manifest.webmanifest", "sources.json", "icon.svg")
 ICON_SIZES = (180, 192, 512)
-LICENSE_FILES = ("MPL-2.0.txt", "PSF-LICENSE.txt")  # In web/licenses/. The Pyodide release ships no licence text.
-NO_PRECACHE = {"sw.js", "LICENSE", "NOTICE", *(f"licenses/{n}" for n in LICENSE_FILES)}
+NO_PRECACHE = {"sw.js", "LICENSE", "NOTICE"}  # Files under licenses/ stay out too. The Pyodide release ships no licence text.
 ZIP_DATE = (2026, 1, 1, 0, 0, 0)  # A fixed date keeps the ZIP the same on every build.
 
 NOTICE = """\
@@ -73,26 +72,18 @@ The texts of the MPL-2.0 and the PSF licence are in the folder licenses/.
 """
 
 
-def verify(data: bytes, expected: str) -> None:
-    """Stop the build when the download does not match the pinned hash."""
+def verify(data: bytes, expected: str, label: str) -> None:
+    """Stop the build when data does not match its pinned hash. The label names it."""
     found = hashlib.sha256(data).hexdigest()
     if found != expected:
-        raise SystemExit(f"build: the runtime download has sha256 {found}. The pin is {expected}. Nothing was built.")
-
-
-def verify_files(files: dict[str, bytes], hashes: dict[str, str]) -> None:
-    """Stop the build when a runtime file differs from its pinned hash."""
-    for name, data in files.items():
-        found = hashlib.sha256(data).hexdigest()
-        if found != hashes[name]:
-            raise SystemExit(f"build: {name} has sha256 {found}. The pin is {hashes[name]}. Nothing was built.")
+        raise SystemExit(f"build: {label} has sha256 {found}. The pin is {expected}. Nothing was built.")
 
 
 def fetch_runtime() -> dict[str, bytes]:
     """The runtime files from the pinned tarball."""
     with urllib.request.urlopen(PYODIDE_URL, timeout=120) as response:
         data = response.read()
-    verify(data, PYODIDE_SHA256)
+    verify(data, PYODIDE_SHA256, "the runtime download")
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
         return {name: tar.extractfile(f"package/{name}").read() for name in RUNTIME_FILES}
 
@@ -154,11 +145,11 @@ def png(size: int) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b"")
 
 
-def build(out: Path, runtime_dir: Path | None = None, commit: str | None = None,
-          hashes: dict[str, str] | None = None) -> None:
+def build(out: Path, runtime_dir: Path | None = None, commit: str | None = None) -> None:
     """Write the whole site into out. An existing out folder is replaced."""
     runtime = local_runtime(runtime_dir) if runtime_dir else fetch_runtime()
-    verify_files(runtime, hashes or RUNTIME_SHA256)
+    for name, data in runtime.items():
+        verify(data, RUNTIME_SHA256[name], name)
     commit = commit or commit_id()
     stamps = {"__BUILD__": commit, "__RUNTIME_BYTES__": str(sum(len(runtime[n]) for n in COUNTED_FILES))}
     if out.exists():
@@ -166,21 +157,23 @@ def build(out: Path, runtime_dir: Path | None = None, commit: str | None = None,
     (out / "py").mkdir(parents=True)
     for name, data in runtime.items():
         (out / "py" / name).write_bytes(data)
+    footer = (ROOT / "web" / "footer.html").read_text(encoding="utf-8").strip()
     for name in WEB_FILES:
-        text = (ROOT / "web" / name).read_text(encoding="utf-8")
+        text = (ROOT / "web" / name).read_text(encoding="utf-8").replace("__FOOTER__", footer)
         for key, value in stamps.items():
             text = text.replace(key, value)
         (out / name).write_text(text, encoding="utf-8")
-    (out / "app.zip").write_bytes(app_zip(commit))
-    (out / "licenses").mkdir()
-    for name in LICENSE_FILES:
-        shutil.copyfile(ROOT / "web" / "licenses" / name, out / "licenses" / name)
+    bundle = app_zip(commit)
+    (out / "app.zip").write_bytes(bundle)
+    # The worker checks this file against the cached bundle, so a stale pair never installs.
+    (out / "build.txt").write_text(f"{commit} {hashlib.sha256(bundle).hexdigest()}", encoding="utf-8")
+    shutil.copytree(ROOT / "web" / "licenses", out / "licenses")
     for size in ICON_SIZES:
         (out / f"icon-{size}.png").write_bytes(png(size))
     shutil.copyfile(ROOT / "LICENSE", out / "LICENSE")
     (out / "NOTICE").write_text(NOTICE, encoding="utf-8")
     files = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
-    precache = ["./"] + [name for name in files if name not in NO_PRECACHE]
+    precache = ["./"] + [n for n in files if n not in NO_PRECACHE and not n.startswith("licenses/")]
     worker = (out / "sw.js").read_text(encoding="utf-8")
     (out / "sw.js").write_text(worker.replace("/*PRECACHE*/", ", ".join(json.dumps(n) for n in precache)), encoding="utf-8")
 

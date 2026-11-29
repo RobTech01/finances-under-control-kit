@@ -5,13 +5,31 @@
 // A new worker waits until every tab of the old build is closed.
 // So one tab never mixes files of two builds.
 const PREFIX = "fuck-pwa-";
-const CACHE = PREFIX + "__BUILD__";
+const BUILD = "__BUILD__";
+const CACHE = PREFIX + BUILD;
 const PRECACHE = [/*PRECACHE*/];
+
+// build.txt holds the commit and the sha256 of app.zip. A stale pair from a cache or a CDN fails the install.
+async function verifyPair(cache) {
+  const stamp = await cache.match("build.txt").then((r) => r.text());
+  const bundle = await cache.match("app.zip").then((r) => r.arrayBuffer());
+  const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bundle))]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  if (stamp.trim() !== `${BUILD} ${digest}`) throw new Error("The cached files are not of one build.");
+}
 
 self.addEventListener("install", (event) => {
   // "no-cache" asks the server whether a file changed. An unchanged file costs no download.
   const requests = PRECACHE.map((url) => new Request(url, { cache: "no-cache" }));
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(requests)));
+  event.waitUntil(caches.open(CACHE).then(async (cache) => {
+    try {
+      await cache.addAll(requests);
+      await verifyPair(cache);
+    } catch (error) {
+      await caches.delete(CACHE);  // Never keep a half cache under this name.
+      throw error;
+    }
+  }));
 });
 
 self.addEventListener("activate", (event) => {

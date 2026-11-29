@@ -1,0 +1,37 @@
+name: Something went wrong
+description: The page or the tool did not do what you expected.
+title: "Problem: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste real bank data.** This issue is public.
+        If a file was not recognised, use the format report. It masks every value. Read it before you paste it.
+  - type: input
+    id: build
+    attributes:
+      label: Build
+      description: The page shows it at the bottom. For the command line tool, give the commit.
+    validations:
+      required: true
+  - type: textarea
+    id: did
+    attributes:
+      label: What you did
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and browser
+      placeholder: iPhone 15, Safari

@@ -69,6 +69,12 @@ def test_unpack_checks_the_declared_size_before_it_reads(tmp_path, monkeypatch):
     assert opened == []
 
 
+def test_unpack_removes_the_zip_after_it_has_unpacked(tmp_path):
+    z = _zip(tmp_path / "bank.zip", {"a.csv": "1"})
+    glue.unpack(str(z))
+    assert not z.exists()
+
+
 def test_unpack_of_a_zip_without_exports_is_empty(tmp_path):
     assert glue.unpack(str(_zip(tmp_path / "e.zip", {"readme.txt": "x"}))) == {"paths": [], "skipped": []}
 
@@ -131,6 +137,11 @@ def test_check_warns_when_the_common_range_is_short():
     assert len(warnings) == 1 and "3 months" in warnings[0]
 
 
+def test_check_uses_the_core_minimum_of_months():
+    from fuck.detect import MIN_MONTHS
+    assert glue.MIN_MONTHS is MIN_MONTHS
+
+
 def test_check_is_quiet_for_good_files_and_ignores_failed_inspections():
     good = [_fake("paypal", "2026-01-01", "2026-09-30"), _fake("tr", "2026-02-01", "2026-09-30"),
             {"ok": False, "message": "x", "report": ""}]
@@ -160,10 +171,6 @@ def test_run_reports_a_file_without_transactions(tmp_path):
     f.write_text(next(iter((FIXTURES / "paypal_activity.csv").read_text(encoding="utf-8-sig").splitlines())) + "\n")
     out = glue.run([str(f)])
     assert out["ok"] is False and "no transactions found in 1 file" in out["message"].lower()
-
-
-def test_formats_follow_the_registry_order():
-    assert glue.formats() == [{"key": k, "label": m.INFO.label} for k, m in dialects.REGISTRY.items()]
 
 
 def test_sources_cover_every_registry_key_in_order():

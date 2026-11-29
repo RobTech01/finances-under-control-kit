@@ -57,10 +57,13 @@ folders.
 The tool makes no network calls and stores nothing. All sample data in
 this repo is invented. Never put real bank data into an issue.
 
-## Coming
+## On your phone
 
-A page that runs the same audit in the browser on a phone, offline, with
-the files staying on the device.
+https://robtech01.github.io/finances-under-control-kit/ runs the same
+audit in the browser. Pick your export files, and the page reads them
+on the device. It sends nothing and stores nothing but its own files.
+After the first load it works with no network. To keep it, add the page
+to your home screen.
 
 ## Development
 

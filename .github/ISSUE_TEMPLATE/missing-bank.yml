@@ -1,0 +1,29 @@
+name: My bank is missing
+description: The tool did not recognise an export from your bank.
+title: "Format: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste real bank data.** This issue is public.
+        Paste the format report only. It keeps the column names and masks every value. Read it before you paste it.
+  - type: input
+    id: bank
+    attributes:
+      label: Bank and file type
+      placeholder: Example Bank, CSV export of the current account
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Format report
+      description: On the page, tap "Copy format report". On the command line, copy it from the error message.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How you exported the file
+      description: The menu steps help the next person with the same bank.

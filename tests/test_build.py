@@ -19,15 +19,20 @@ _spec.loader.exec_module(build)
 HASHES = {name: hashlib.sha256(name.encode() * 10).hexdigest() for name in build.RUNTIME_FILES}
 
 
+def _fake_runtime(folder):
+    folder.mkdir()
+    for name in build.RUNTIME_FILES:
+        (folder / name).write_bytes(name.encode() * 10)
+    return folder
+
+
 @pytest.fixture(scope="module")
 def dist(tmp_path_factory):
     base = tmp_path_factory.mktemp("build")
-    runtime = base / "runtime"
-    runtime.mkdir()
-    for name in build.RUNTIME_FILES:
-        (runtime / name).write_bytes(name.encode() * 10)
     out = base / "dist"
-    build.build(out, runtime, "abc1234", HASHES)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(build, "RUNTIME_SHA256", HASHES)
+        build.build(out, _fake_runtime(base / "runtime"), "abc1234")
     return out
 
 
@@ -41,16 +46,27 @@ def test_dist_holds_the_page_the_runtime_and_the_licences(dist):
 
 
 def test_the_commit_is_stamped_into_the_pages_and_the_cache_name(dist):
-    for page in ("index.html", "impressum.html", "datenschutz.html"):
+    for page in build.PAGES:
         text = (dist / page).read_text(encoding="utf-8")
-        assert "abc1234" in text and "__BUILD__" not in text
+        assert "abc1234" in text and "__BUILD__" not in text and "__FOOTER__" not in text
     text = (dist / "sw.js").read_text()
-    assert 'const PREFIX = "fuck-pwa-"' in text and 'const CACHE = PREFIX + "abc1234"' in text
+    assert 'const PREFIX = "fuck-pwa-"' in text and 'const BUILD = "abc1234"' in text and "PREFIX + BUILD" in text
+
+
+def test_every_page_holds_the_one_footer(dist):
+    footer = (ROOT / "web" / "footer.html").read_text(encoding="utf-8").replace("__BUILD__", "abc1234").strip()
+    for page in build.PAGES:
+        assert footer in (dist / page).read_text(encoding="utf-8")
+    assert "mail-link" in footer and "template=problem.yml&amp;build=abc1234" in footer
+
+
+def test_the_build_stamp_file_holds_the_commit_and_the_hash_of_the_bundle(dist):
+    stamp = (dist / "build.txt").read_text()
+    assert stamp == f"abc1234 {hashlib.sha256((dist / 'app.zip').read_bytes()).hexdigest()}"
 
 
 def test_the_runtime_size_is_stamped_for_the_progress_bar(dist):
-    counted = ("pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json")
-    total = sum(len(n.encode() * 10) for n in counted)
+    total = sum(len(n.encode() * 10) for n in build.COUNTED_FILES)
     assert f'data-runtime-bytes="{total}"' in (dist / "index.html").read_text(encoding="utf-8")
 
 
@@ -60,7 +76,8 @@ def test_the_precache_list_names_every_file_the_page_uses(dist):
     listed = json.loads(text[start:text.index("];", start) + 1])
     assert listed[0] == "./"
     files = {p.relative_to(dist).as_posix() for p in dist.rglob("*") if p.is_file()}
-    assert set(listed[1:]) == files - {"sw.js", "LICENSE", "NOTICE", "licenses/MPL-2.0.txt", "licenses/PSF-LICENSE.txt"}
+    assert "build.txt" in listed
+    assert set(listed[1:]) == {n for n in files if n not in {"sw.js", "LICENSE", "NOTICE"} and not n.startswith("licenses/")}
 
 
 def test_the_app_bundle_holds_the_package_the_glue_and_the_samples(dist):
@@ -73,12 +90,9 @@ def test_the_app_bundle_holds_the_package_the_glue_and_the_samples(dist):
         f"samples/{f.name}" for f in (ROOT / "tests" / "fixtures").iterdir()}
 
 
-def test_the_bundle_is_the_same_on_every_build(tmp_path, dist):
-    runtime = tmp_path / "rt"
-    runtime.mkdir()
-    for name in build.RUNTIME_FILES:
-        (runtime / name).write_bytes(name.encode() * 10)
-    build.build(tmp_path / "again", runtime, "abc1234", HASHES)
+def test_the_bundle_is_the_same_on_every_build(tmp_path, dist, monkeypatch):
+    monkeypatch.setattr(build, "RUNTIME_SHA256", HASHES)
+    build.build(tmp_path / "again", _fake_runtime(tmp_path / "rt"), "abc1234")
     assert (tmp_path / "again" / "app.zip").read_bytes() == (dist / "app.zip").read_bytes()
 
 
@@ -127,8 +141,8 @@ def test_the_manifest_points_at_files_that_exist(dist):
 
 def test_the_runtime_check_rejects_a_changed_download():
     with pytest.raises(SystemExit):
-        build.verify(b"changed", hashlib.sha256(b"original").hexdigest())
-    build.verify(b"same", hashlib.sha256(b"same").hexdigest())
+        build.verify(b"changed", hashlib.sha256(b"original").hexdigest(), "the download")
+    build.verify(b"same", hashlib.sha256(b"same").hexdigest(), "the download")
 
 
 def test_every_runtime_file_has_a_pinned_sha256():
@@ -137,14 +151,12 @@ def test_every_runtime_file_has_a_pinned_sha256():
     assert len(build.PYODIDE_SHA256) == 64 and int(build.PYODIDE_SHA256, 16) >= 0
 
 
-def test_a_changed_local_runtime_file_stops_the_build_and_names_it(tmp_path):
-    runtime = tmp_path / "rt"
-    runtime.mkdir()
-    for name in build.RUNTIME_FILES:
-        (runtime / name).write_bytes(name.encode() * 10)
+def test_a_changed_local_runtime_file_stops_the_build_and_names_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(build, "RUNTIME_SHA256", HASHES)
+    runtime = _fake_runtime(tmp_path / "rt")
     (runtime / "python_stdlib.zip").write_bytes(b"changed")
     with pytest.raises(SystemExit, match="python_stdlib.zip"):
-        build.build(tmp_path / "dist", runtime, "x", HASHES)
+        build.build(tmp_path / "dist", runtime, "x")
     assert not (tmp_path / "dist").exists()
 
 

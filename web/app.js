@@ -28,9 +28,8 @@
     sources: [],
     engine: null,
     enginePromise: null,
-    report: null,
+    reportText: "",
     reportUrl: null,
-    reports: 0,
     hintDismissed: false,
   };
 
@@ -95,11 +94,13 @@
   }
 
   async function startEngine() {
+    // The progress bar is for the first load. With a worker in control the files come from the cache.
+    const counted = RUNTIME_BYTES && !(navigator.serviceWorker && navigator.serviceWorker.controller);
     working("Loading the report engine", "This happens the first time only. After that the page works with no network.",
-      RUNTIME_BYTES ? 0 : undefined);
-    const stop = countRuntimeBytes((got) => {
-      if (RUNTIME_BYTES && state.view === "working") $("#w-bar").value = Math.min(99, Math.round((got / RUNTIME_BYTES) * 100));
-    });
+      counted ? 0 : undefined);
+    const stop = counted ? countRuntimeBytes((got) => {
+      if (state.view === "working") $("#w-bar").value = Math.min(99, Math.round((got / RUNTIME_BYTES) * 100));
+    }) : () => {};
     let py;
     try {
       await loadScript("py/pyodide.js");
@@ -107,11 +108,17 @@
     } finally {
       stop();
     }
-    const bundle = await (await fetch("app.zip")).arrayBuffer();
+    const bundle = await (await fetch("app.zip", { cache: "no-cache" })).arrayBuffer();
     py.unpackArchive(bundle, "zip", { extractDir: "/app" });
-    // A page of one build must not run the files of another. After a deploy, load the new page.
-    if (py.FS.readFile("/app/BUILD", { encoding: "utf8" }) !== document.body.dataset.build) {
-      location.reload();
+    // A page of one build must not run the files of another. After a deploy, load the new page once.
+    // A second mismatch on the same build means the files are still being published.
+    const build = document.body.dataset.build;
+    if (py.FS.readFile("/app/BUILD", { encoding: "utf8" }) !== build) {
+      if (new URLSearchParams(location.search).get("b") === build) {
+        $("#net-status").textContent = "A newer version is being published. Try again in a few minutes.";
+        throw Object.assign(new Error("stale"), { stale: true });
+      }
+      location.replace(`${location.pathname}?b=${encodeURIComponent(build)}`);
       await new Promise(() => {});
     }
     py.FS.mkdirTree("/in");
@@ -167,15 +174,15 @@
     return { path: null, name, size: 0, info: { ok: false, message, report: "" } };
   }
 
-  async function addFiles(files, origin) {
+  async function addFiles(files) {
     if (!files.length) return;
     const previous = state.view;
-    let eng = state.engine;
+    let eng;
     try {
-      eng = eng || await engine();
+      eng = await engine();
     } catch (error) {
       show(previous === "working" ? "first" : previous);
-      showFail("The report engine did not load. Check your network, then try again.");
+      if (!error.stale) showFail("The report engine did not load. Check your network, then try again.");
       return;
     }
     for (const file of files) {
@@ -201,12 +208,12 @@
         state.entries.push(failed(file.name, `${file.name} cannot be read.`));
       }
     }
-    show(previous === "first" || previous === "working" ? "files" : origin || previous);
+    show(previous === "first" || previous === "working" ? "files" : previous);
   }
 
   async function loadSamples() {
     try {
-      const eng = state.engine || (await engine());
+      const eng = await engine();
       const samples = eng.py.FS.readdir("/app/samples").filter((name) => !name.startsWith("."));
       const files = samples.map((name) => new File([eng.py.FS.readFile(`/app/samples/${name}`)], name));
       await addFiles(files);
@@ -214,7 +221,7 @@
       render();
     } catch (error) {
       show("first");
-      showFail("The sample files did not load. Check your network, then try again.");
+      if (!error.stale) showFail("The sample files did not load. Check your network, then try again.");
     }
   }
 
@@ -238,11 +245,13 @@
   }
 
   // ---- links to report a problem ----
-  function issueLink(text) {
-    return el("a", { href: $("#report-link").href, target: "_blank", rel: "noopener", text });
-  }
-  function mailLink(text) {
-    return el("a", { href: $("#mail-link").href, text });
+  // The footer link opens the problem form with the build. An unrecognised file opens the missing-bank form.
+  function reportLinks(template = "problem.yml") {
+    const url = new URL($("#report-link").href);
+    if (template !== "problem.yml") url.search = `?template=${template}`;
+    return el("span", { class: "links" },
+      el("a", { href: url.href, target: "_blank", rel: "noopener", text: "Report a problem" }),
+      el("a", { href: $("#mail-link").href, text: "Report by email" }));
   }
 
   // ---- rendering ----
@@ -295,7 +304,7 @@
           onclick: () => clipboardOrSelect(info.report, mask, (message) => { status.textContent = message; }) }),
         status);
     }
-    row.append(el("span", { class: "links" }, issueLink("Report a problem"), mailLink("Report by email")));
+    row.append(reportLinks(info.report ? "missing-bank.yml" : "problem.yml"));
     return row;
   }
 
@@ -354,7 +363,7 @@
     if (state.view === "report") {
       const iOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
       const browser = matchMedia("(display-mode: browser)").matches;
-      $("#r-install").hidden = state.hintDismissed || !iOS || !browser || state.reports < 1;
+      $("#r-install").hidden = state.hintDismissed || !iOS || !browser;
     }
   }
 
@@ -375,15 +384,12 @@
     }
     if (!out.ok) {
       show("files");
-      showFail(out.message, ...out.files.map((text) => el("pre", { class: "mask", text })),
-        el("span", { class: "links" }, issueLink("Report a problem"), mailLink("Report by email")));
+      showFail(out.message, ...out.files.map((text) => el("pre", { class: "mask", text })), reportLinks());
       return;
     }
-    state.report = out;
-    state.reports += 1;
+    state.reportText = out.text;
     if (state.reportUrl) URL.revokeObjectURL(state.reportUrl);
     state.reportUrl = URL.createObjectURL(new Blob([out.html], { type: "text/html" }));
-    fitFrame();
     $("#r-frame").src = state.reportUrl;
     $("#r-status").textContent = "";
     $("#r-text").hidden = true;
@@ -391,26 +397,22 @@
   }
 
   // The frame takes the height of its report, so the page scrolls and not the frame.
-  function fitFrame() {
-    const frame = $("#r-frame");
-    if (frame.dataset.fit) return;
-    frame.dataset.fit = "1";
-    const fit = () => {
-      const doc = frame.contentDocument;
-      if (doc && doc.body) frame.style.height = `${Math.max(320, Math.ceil(doc.body.getBoundingClientRect().height))}px`;
-    };
-    frame.addEventListener("load", () => {
-      fit();
-      frame.contentWindow.addEventListener("hashchange", fit);  // a tab change inside the report
-      frame.contentWindow.addEventListener("resize", fit);
-    });
-  }
+  const frame = $("#r-frame");
+  const fit = () => {
+    const doc = frame.contentDocument;
+    if (doc && doc.body) frame.style.height = `${Math.max(320, Math.ceil(doc.body.getBoundingClientRect().height))}px`;
+  };
+  frame.addEventListener("load", () => {
+    fit();
+    frame.contentWindow.addEventListener("hashchange", fit);  // a tab change inside the report
+    frame.contentWindow.addEventListener("resize", fit);
+  });
 
   function newReport() {
     if (state.reportUrl) URL.revokeObjectURL(state.reportUrl);
     state.reportUrl = null;
-    state.report = null;
-    $("#r-frame").removeAttribute("src");
+    state.reportText = "";
+    frame.removeAttribute("src");
     // Drop every picked file and every unpacked ZIP member from the in-memory file system.
     state.engine.py.runPython("import os, shutil\nshutil.rmtree('/in', ignore_errors=True)\nos.makedirs('/in')");
     state.entries = [];
@@ -419,7 +421,7 @@
   }
 
   async function shareText() {
-    const text = state.report.text;
+    const text = state.reportText;
     const status = (message) => { $("#r-status").textContent = message; };
     try {
       if (navigator.share) {
@@ -462,8 +464,7 @@
 
   $("#picker").addEventListener("change", (event) => {
     const files = Array.from(event.target.files);
-    const origin = state.view === "guide" ? "guide" : undefined;
-    addFiles(files, origin).finally(() => { event.target.value = ""; });
+    addFiles(files).finally(() => { event.target.value = ""; });
   });
 
   async function start() {

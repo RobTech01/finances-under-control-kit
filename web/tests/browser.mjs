@@ -331,7 +331,7 @@ await check("f. an unrecognised file shows its message and a masked format repor
   await pg.waitForFunction(() => document.querySelector(".row.bad [role=status]").textContent === "Copied.");
   assert((await pg.evaluate(() => navigator.clipboard.readText())) === mask, "the clipboard text differs");
   const href = await row.getByRole("link", { name: "Report a problem" }).getAttribute("href");
-  assert(href.includes("/issues/new?") && href.includes("Build%3A%20aaaaaaa") && !/secret|12345/.test(href), href);
+  assert(href.includes("/issues/new?template=missing-bank.yml") && !/secret|12345/.test(href), href);
   assert((await row.getByRole("link", { name: "Report a problem" }).getAttribute("rel")) === "noopener", "rel is not noopener");
   await row.getByRole("button", { name: /^Remove/ }).click();
   assert((await pg.locator(".row").count()) === 0, "the row stayed after Remove");
@@ -457,6 +457,37 @@ await check("o. a tab with no worker that meets a new build loads the new page",
   await stop(b.server);
 });
 
+await check("y. a page with a bundle of another build reloads once, then says so", async () => {
+  const mixed = path.join(tmp, "mixed");
+  fs.cpSync(distB, mixed, { recursive: true });
+  fs.copyFileSync(path.join(distA, "app.zip"), path.join(mixed, "app.zip"));
+  const t = await session({ dist: mixed });
+  let navigations = 0;
+  t.pg.on("framenavigated", (f) => { if (f === t.pg.mainFrame()) navigations += 1; });
+  const sample = t.pg.getByRole("button", { name: "Try sample data" });
+  await sample.click();
+  await t.pg.waitForURL(/\?b=bbbbbbb$/, { timeout: 60000 });
+  await open(t.pg, "#v-first");
+  await sample.click();
+  await t.pg.waitForFunction(() => document.querySelector("#net-status").textContent.startsWith("A newer version is being published."), null, { timeout: 60000 });
+  await t.pg.waitForTimeout(1500);
+  assert(navigations === 1, `${navigations} navigations after the first load`);
+  assert((await t.pg.locator("#net-status").textContent()) === "A newer version is being published. Try again in a few minutes.", "wrong message");
+  await t.done();
+});
+
+await check("z. the worker refuses a cached bundle that does not match its build stamp", async () => {
+  const bad = path.join(tmp, "badpair");
+  fs.cpSync(distA, bad, { recursive: true });
+  fs.copyFileSync(path.join(distB, "app.zip"), path.join(bad, "app.zip"));
+  const t = await session({ dist: bad, sw: true });
+  await t.pg.evaluate(() => navigator.serviceWorker.register("sw.js"));
+  await t.pg.waitForTimeout(4000);
+  const keys = await t.pg.evaluate(() => caches.keys());
+  assert(!keys.some((k) => k.startsWith("fuck-pwa-")), `a cache stayed: ${keys}`);
+  await t.done();
+});
+
 function makeZip(file, script) {
   execFileSync("python3", ["-c", script, file, path.join(ROOT, "tests", "fixtures", "paypal_activity.csv")], { stdio: "pipe" });
   return file;
@@ -525,6 +556,8 @@ await check("s. the footer holds a mail link with the contact address, the build
   const t = await session();
   const href = await t.pg.locator("#mail-link").getAttribute("href");
   assert(/^mailto:[^?]+@[^?]+\?subject=/.test(href) && href.includes("aaaaaaa") && href.includes("Never%20send%20real%20bank%20data.%20Use%20the%20format%20report."), href);
+  const issue = await t.pg.locator("#report-link").getAttribute("href");
+  assert(issue.endsWith("/issues/new?template=problem.yml&build=aaaaaaa"), issue);
   await t.done();
 });
 
@@ -566,6 +599,10 @@ await check("w. the German pages say Zurück zur Seite and make no claim for the
   for (const page of ["impressum.html", "datenschutz.html"]) {
     await t.pg.goto(`${t.base}/${page}`);
     const text = await t.pg.locator("main").textContent();
+    if (page === "datenschutz.html") {
+      const heads = await t.pg.locator("main h2").allTextContents();
+      assert(heads.join("|").includes("6. Kontakt per E-Mail und GitHub Issues|7. Ihre Rechte|8. Beschwerde"), heads.join("|"));
+    }
     assert(text.includes("Zurück zur Seite") && !text.includes("[NAME]") && !text.includes("[ANSCHRIFT]") && !/nicht-kommerzielle|non-commercial/.test(text), `${page}: ${text.slice(0, 80)}`);
   }
   await t.done();

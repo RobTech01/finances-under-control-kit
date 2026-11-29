@@ -15,12 +15,12 @@ from datetime import date
 from pathlib import Path, PurePosixPath
 
 from fuck import dialects, view
-from fuck.audit import DAYS_PER_MONTH, EXPORT_SUFFIXES, InputError, _facts, audit
+from fuck.audit import EXPORT_SUFFIXES, InputError, _facts, _months, audit
+from fuck.detect import MIN_MONTHS
 from fuck.report import plural, render
 
 MAX_MEMBER = 64 * 1024 * 1024  # Bytes of one ZIP member after unpacking.
 MAX_TOTAL = 256 * 1024 * 1024  # Bytes of all members of one ZIP after unpacking.
-MIN_MONTHS = 3
 
 
 def _free(folder: Path, name: str) -> Path:
@@ -62,6 +62,7 @@ def unpack(path: str) -> dict:
             target = _free(source.parent, name)
             target.write_bytes(data)
             out.append(str(target))
+    source.unlink()  # The ZIP is no longer needed. Its members are the files to read.
     return {"paths": out, "skipped": skipped}
 
 
@@ -107,11 +108,10 @@ def check(inspections: list[dict], ticked_keys: list[str]) -> list[str]:
     spans = [(date.fromisoformat(i["first"]), date.fromisoformat(i["last"])) for i in found if i["first"]]
     if spans:
         first, last = max(s[0] for s in spans), min(s[1] for s in spans)
-        days = (last - first).days + 1
-        if days <= 0:
+        if first > last:
             warnings.append("The files share no dates. Export the same period from each source.")
-        elif days < MIN_MONTHS * DAYS_PER_MONTH:
-            warnings.append(f"The files share {plural(days, 'day')}. Export at least {MIN_MONTHS} months.")
+        elif _months(first, last) < MIN_MONTHS:
+            warnings.append(f"The files share {plural((last - first).days + 1, 'day')}. Export at least {MIN_MONTHS} months.")
     return warnings
 
 
@@ -125,8 +125,3 @@ def run(paths: list[str]) -> dict:
     if result.rows == 0:
         return {"ok": False, "message": f"No transactions found in {plural(len(result.files), 'file')}.", "files": []}
     return {"ok": True, "html": view.html(result), "text": render(result)}
-
-
-def formats() -> list[dict]:
-    """The registry keys and labels, in registry order."""
-    return [{"key": k, "label": m.INFO.label} for k, m in dialects.REGISTRY.items()]

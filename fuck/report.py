@@ -63,6 +63,18 @@ def streams(audit: Audit) -> list[tuple[str, Decimal]]:
     return rows[:STREAMS_SHOWN] + more
 
 
+def ratio_income(audit: Audit) -> str:
+    """Name the income behind the fixed-cost ratio, so a wrong one is easy to see."""
+    return "" if audit.fixed_ratio is None else f"of {_eur(audit.monthly_income)} per month, {audit.income_basis}"
+
+
+def margin(audit: Audit) -> tuple[str, str]:
+    """Return the margin and its words."""
+    if audit.margin is None:
+        return "n/a", "no clear regular pay"
+    return f"{audit.margin.quantize(Decimal('0.01'))}", "EUR per month, current prices"
+
+
 def _netting_coverage(netting: NettingSummary) -> list[str]:
     lines = [
         f"   transfers: {plural(netting.pairs, 'pair')} ({netting.confirmed} confirmed by IBAN),"
@@ -162,17 +174,17 @@ def numbers(audit: Audit) -> list[str]:
     def row(label: str, value: str, words: str = "") -> str:
         return f"   {label:<19}{value:>8}  {words}".rstrip()
 
-    def kpi(label: str, value: Decimal | None, band: str) -> list[str]:
-        aid = [] if value is None else [" " * WORDS_AT + REC[label]]
-        return [row(label, _pct(value), band.replace("_", " ")), *aid]
+    def kpi(label: str, value: Decimal | None, band: str, note: str = "") -> list[str]:
+        aid = [] if value is None else [note, REC[label]]
+        return [row(label, _pct(value), band.replace("_", " ")), *(" " * WORDS_AT + a for a in aid if a)]
 
     lines = [*kpi("savings rate", audit.rate, audit.rate_band), ""]
     if too_short(audit.months):
         na = f"(needs {MIN_MONTHS} months)"
         lines += [row("fixed-cost ratio", "n/a", na), row("recurring margin", "n/a", na)]
     else:
-        lines += [*kpi("fixed-cost ratio", audit.fixed_ratio, audit.fixed_band),
-                  row("recurring margin", f"{audit.margin.quantize(Decimal('0.01'))}", "EUR per month, current prices")]
+        lines += [*kpi("fixed-cost ratio", audit.fixed_ratio, audit.fixed_band, ratio_income(audit)),
+                  row("recurring margin", *margin(audit))]
         if audit.ended:
             lines.append(" " * WORDS_AT + f"{plural(len(audit.ended), 'ended contract')} left out, see Fixed")
     values = [(_pct(share), name) for name, share in streams(audit)] or [("n/a", "")]

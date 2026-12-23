@@ -7,12 +7,12 @@ import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
 from fuck import dialects, kpis
-from fuck.detect import Recurring, group_key, recurring
+from fuck.detect import MONTHLY_GAP_DAYS, MONTHLY_MIN_HITS, Recurring, group_key, merchant, recurring, refund_key
 from fuck.model import ParseResult, Transaction
 from fuck.normalize import TYPED_SOURCES, NettingSummary, is_paypal_funding, net, normalize, summarize
 
@@ -63,7 +63,9 @@ class Audit:
     fixed: tuple[Recurring, ...]     # Running recurring debits, largest annual cost first.
     fixed_ratio: Decimal | None
     fixed_band: str
-    margin: Decimal                  # Per month, at current prices.
+    income_basis: str                # What the ratio divides by: "regular pay" or "all income".
+    monthly_income: Decimal          # Its EUR per month.
+    margin: Decimal | None           # Per month, at current prices. None without clear regular pay.
     payees: tuple[tuple[str, Decimal, Decimal, int], ...]  # (payee, EUR spent, share, payments)
     ended: tuple[Recurring, ...] = ()  # Stopped costs and pay. They stay out of ratio and margin.
 
@@ -73,22 +75,6 @@ PAYEES_SHOWN = 10  # The rest collapse into one "N more payees" line.
 
 def _sum(amounts) -> Decimal:
     return sum(amounts, Decimal(0))
-
-
-def _merchant(payee: str) -> str:
-    """Cut the order reference: "amzn mktp de*ab12" becomes "amzn mktp de".
-
-    PayPal puts the merchant after the star instead.
-    """
-    head, _, tail = (part.strip() for part in payee.partition("*"))
-    if head == "paypal" and tail:
-        return tail
-    return head or payee
-
-
-def _key(tx: Transaction) -> str:
-    """Return what refunds net under: the mandate, else the merchant."""
-    return tx.mandate_ref or _merchant(tx.payee_norm)
 
 
 def _refunded(flows: list[Transaction]) -> dict[int, Decimal]:
@@ -101,15 +87,45 @@ def _refunded(flows: list[Transaction]) -> dict[int, Decimal]:
     """
     left: dict[str, Decimal] = defaultdict(Decimal)
     for tx in flows:
-        if tx.amount_eur < 0 and _key(tx):
-            left[_key(tx)] -= tx.amount_eur
+        if tx.amount_eur < 0 and refund_key(tx):
+            left[refund_key(tx)] -= tx.amount_eur
     out = {}
     for tx in sorted((tx for tx in flows if tx.amount_eur > 0), key=lambda tx: tx.booked_date):
-        key = _key(tx)
+        key = refund_key(tx)
         if key and (part := min(tx.amount_eur, left[key])) > 0:
             left[key] -= part
             out[id(tx)] = part
     return out
+
+
+def _pay(found: list[Recurring], pool: list[Transaction], own: dict[int, Decimal]) -> tuple[Decimal, bool, bool]:
+    """Return the running pay per month, if a larger pay was missed, and if a larger pay has stopped.
+
+    A small credit must not stand in for a salary. The files do not show if a new job or no job follows.
+    """
+    dates: dict[str, list[date]] = defaultdict(list)
+    for tx in pool:
+        if tx.amount_eur > 0:
+            dates[group_key(tx)].append(tx.booked_date)
+    running = [r for r in found if not r.ended]
+    pay = _sum(r.monthly_eur for r in running)
+    largest = max(running, key=lambda r: r.monthly_eur, default=None)
+    # A running pay that began when another one ended follows it, unless it is less than a third.
+    lost = max((r.monthly_eur for r in found if r.ended and not any(
+        min(dates[p.key]) > r.ended - timedelta(days=MONTHLY_GAP_DAYS[1]) and p.monthly_eur * 3 >= r.monthly_eur
+        for p in running)), default=Decimal(0))
+    # Compare the other income with the pay, month by month, so a few large one-off payments prove nothing.
+    # Income that stopped when the running pay began proves nothing either.
+    start = min(dates[largest.key]) if largest else date.min
+    keys = {r.key for r in found}
+    other: dict[tuple[int, int], Decimal] = defaultdict(Decimal)
+    for tx in pool:
+        if tx.amount_eur > 0:
+            other[tx.booked_date.year, tx.booked_date.month] += 0 if group_key(tx) in keys else own[id(tx)]
+    more = [month for month, eur in other.items() if eur > max(pay, lost)]
+    missed = (len(more) >= max(MONTHLY_MIN_HITS, len(other) / 4)
+              and sum(month >= (start.year, start.month) for month in more) >= 2)
+    return pay, missed, not missed and lost > (largest.monthly_eur if largest else 0)
 
 
 def _payees(pool: list[Transaction], fixed: tuple[Recurring, ...]) -> tuple[tuple[str, Decimal, Decimal, int], ...]:
@@ -118,9 +134,9 @@ def _payees(pool: list[Transaction], fixed: tuple[Recurring, ...]) -> tuple[tupl
     groups: dict[str, list[Transaction]] = defaultdict(list)
     for tx in pool:
         if not (tx.amount_eur < 0 and group_key(tx) in fixed_keys):
-            groups[_key(tx)].append(tx)
+            groups[refund_key(tx)].append(tx)
     spent = sorted(
-        ((-sum(tx.amount_eur for tx in rows), _merchant(rows[-1].payee_norm),
+        ((-sum(tx.amount_eur for tx in rows), merchant(rows[-1].payee_norm),
           sum(tx.amount_eur < 0 for tx in rows)) for rows in groups.values()),
         key=lambda g: (-g[0], g[1]))
     spent = [g for g in spent if g[0] > 0]
@@ -266,13 +282,11 @@ def audit(paths: list[Path], today: date | None = None) -> Audit:
     fixed = tuple(r for r in running if r.sum_eur < 0)
     fixed_costs = -_sum(r.monthly_eur for r in fixed)
     # Each account divides by its own months, because exports may cover different spans.
-    monthly_income = _sum(own[id(tx)] / max(Decimal(1), acct_months[tx.account])
-                          for tx in pool if tx.amount_eur > 0)
-    recurring_income = _sum(r.monthly_eur for r in running if r.sum_eur > 0)
-    # The ratio uses pay when found, else all income.
-    # Ended pay counts as found, so a stopped salary never turns into "all income".
-    pay_found = any(r.sum_eur > 0 for r in found)
-    fixed_ratio = kpis.fixed_cost_ratio(fixed_costs, recurring_income if pay_found else monthly_income)
+    all_income = _sum(own[id(tx)] / max(Decimal(1), acct_months[tx.account]) for tx in pool if tx.amount_eur > 0)
+    running_pay, missed, stopped = _pay([r for r in found if r.sum_eur > 0], pool, own)
+    clear = running_pay > 0 and not missed and not stopped
+    monthly_income = running_pay if clear else all_income
+    fixed_ratio = None if stopped else kpis.fixed_cost_ratio(fixed_costs, monthly_income)
     # flows, not pool: a savings pocket or a top-up is no payee. An ended contract is none either.
     payees = _payees(flows, fixed + tuple(r for r in ended if r.sum_eur < 0))
     return Audit(
@@ -296,8 +310,10 @@ def audit(paths: list[Path], today: date | None = None) -> Audit:
         fixed=fixed,
         fixed_ratio=fixed_ratio,
         fixed_band=(kpis.fixed_cost_band(fixed_ratio) if fixed_ratio is not None
-                    else "no running pay, see Fixed" if pay_found and not recurring_income else "n/a"),
-        margin=kpis.recurring_margin(recurring_income, fixed_costs),
+                    else f"{'larger pay has ended' if running_pay else 'no running pay'}, see Fixed" if stopped else "n/a"),
+        income_basis="regular pay" if clear else "all income",
+        monthly_income=monthly_income,
+        margin=kpis.recurring_margin(running_pay, fixed_costs) if clear else None,
         payees=payees,
         ended=ended,
     )

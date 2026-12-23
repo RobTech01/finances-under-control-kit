@@ -62,7 +62,7 @@ def test_fixed_costs_set_their_notes_apart_with_a_blank_line(fixtures_audit):
 
 
 def test_under_three_months_the_ratio_and_margin_rows_say_n_a(fixtures_audit):
-    short, ok = (report.render(replace(fixtures_audit, months=Decimal(m))) for m in ("2.94", "2.96"))
+    short, ok = (report.render(replace(fixtures_audit, months=Decimal(m), margin=Decimal(5))) for m in ("2.94", "2.96"))
     for row in ("fixed-cost ratio", "recurring margin"):
         assert f"   {row:<19}     n/a  (needs 3 months)\n" in short
         assert f"   {row:<19}     n/a" not in ok
@@ -121,8 +121,9 @@ def test_numbers_put_values_in_one_column_and_the_recommendation_below(fixtures_
         "                                rec. min 10%, solid 15%, wealth 20%",
         "",
         "   fixed-cost ratio      16.7%  comfortable",
+        "                                of EUR 2376.12 per month, all income",
         "                                rec. max 30%, ceiling 50%, critical 65%",
-        "   recurring margin    -397.10  EUR per month, current prices",
+        "   recurring margin        n/a  no clear regular pay",
         "                                1 ended contract left out, see Fixed",
         "",
         "   income streams        85.5%  arbeitgeber ag",
@@ -132,6 +133,13 @@ def test_numbers_put_values_in_one_column_and_the_recommendation_below(fixtures_
         "",
         "   emergency fund          n/a  no balances read. Aim for 3-12 months",
     ]
+
+
+def test_with_regular_pay_the_ratio_names_it_and_the_margin_has_a_value(fixtures_audit):
+    a = replace(fixtures_audit, income_basis="regular pay", monthly_income=Decimal("900"), margin=Decimal("-55.50"))
+    rows = report.numbers(a)
+    assert "                                of EUR 900.00 per month, regular pay" in rows
+    assert "   recurring margin     -55.50  EUR per month, current prices" in rows
 
 
 def test_check_line_points_at_an_existing_heading(fixtures_audit):

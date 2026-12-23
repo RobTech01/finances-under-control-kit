@@ -218,9 +218,11 @@ def test_uppercase_suffix_is_read_and_header_only_export_is_named(tmp_path):
     assert "   empty.csv (revolut)\n     no transactions\n     0 rows, 0 skipped\n" in page
 
 
-def test_margin_sums_the_current_monthly_prices():
+def test_with_no_regular_pay_the_ratio_uses_all_income_and_the_margin_is_unknown():
     a = audit([FIXTURES], today=date(2026, 10, 4))
-    assert a.margin == sum(r.monthly_eur for r in a.fixed) != Decimal("-350") / a.months
+    assert not [r for r in (*a.fixed, *a.ended) if r.sum_eur > 0]
+    assert (a.income_basis, a.margin) == ("all income", None)
+    assert a.fixed_ratio == -sum(r.monthly_eur for r in a.fixed) / a.monthly_income
 
 
 def test_fixed_cost_ratio_divides_by_recurring_income_when_found(tmp_path):
@@ -233,6 +235,7 @@ def test_fixed_cost_ratio_divides_by_recurring_income_when_found(tmp_path):
     (tmp_path / "r.csv").write_text(head + "".join(rows))
     a = audit([tmp_path / "r.csv"])
     assert a.fixed_ratio == Decimal("200.00") / Decimal("2005.00")  # median of the last 3 paychecks
+    assert (a.income_basis, a.monthly_income) == ("regular pay", Decimal("2005.00"))
 
 
 _REVOLUT_HEAD = "Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance\n"
@@ -321,9 +324,117 @@ def test_ended_pay_never_counts_as_income_for_ratio_or_margin(tmp_path):
         *(("CARD_PAYMENT", m, 2, "GYM SYNTH", "-30.00") for m in range(1, 9)),
     )
     assert [(r.payee, r.ended) for r in a.ended] == [("old employer synth", date(2026, 3, 27))]
-    assert a.margin == Decimal("-30.00")
+    assert a.margin is None
     assert a.fixed_ratio is None  # no running pay, and the old pay is not all income either
     assert a.fixed_band == "no running pay, see Fixed"
+
+
+_SMALL = tuple(("TRANSFER", m, 3, "FLATMATE SYNTH", "500.00") for m in range(1, 12))
+_COSTS = tuple(("CARD_PAYMENT", m, 2, "RENT SYNTH", "-1000.00") for m in range(1, 12))
+
+
+def test_a_small_running_credit_never_stands_in_for_pay_that_was_not_found(tmp_path):
+    """A salary whose payee text changes gave a ratio of 200% and a negative margin beside a high savings rate."""
+    a = _revolut(tmp_path, *_SMALL, *_COSTS, *(("SALARY", m, 27, f"PAY SYNTH {m}", "2500.00") for m in range(1, 12)))
+    assert (a.income_basis, a.margin) == ("all income", None)
+    assert round(a.monthly_income, 6) == round(Decimal(33000) / a.months, 6)
+    assert a.fixed_ratio == 1000 / a.monthly_income
+
+
+@pytest.mark.parametrize("new", [(), (10, 11)])
+def test_when_the_main_pay_has_ended_a_small_running_credit_gives_no_ratio(tmp_path, new):
+    a = _revolut(tmp_path, *_SMALL, *_COSTS, *(("SALARY", m, 27, "OLD SYNTH", "2500.00") for m in range(1, 10)),
+                 *(("SALARY", m, 27, "NEW SYNTH", "2600.00") for m in new), ("CARD_PAYMENT", 11, 29, "KIOSK SYNTH", "-3.00"))
+    assert [r.payee for r in a.ended] == ["old synth"]
+    assert (a.fixed_ratio, a.margin, a.fixed_band) == (None, None, "larger pay has ended, see Fixed")
+
+
+@pytest.mark.parametrize("old, new", [("3000.00", "2000.00"), ("5000.00", "2000.00")])
+def test_a_running_job_with_lower_pay_than_the_old_one_counts(tmp_path, old, new):
+    a = _revolut(tmp_path, *_COSTS, *(("SALARY", m, 27, "OLD SYNTH", old) for m in range(1, 7)),
+                 *(("SALARY", m, 27, "NEW SYNTH", new) for m in range(7, 12)))
+    assert [r.payee for r in a.ended] == ["old synth"]
+    assert (a.fixed_ratio, a.margin) == (Decimal("0.5"), Decimal("1000.00"))
+
+
+def _salary(payee, eur, months):
+    return tuple(("SALARY", m, 27, payee, eur) for m in months)
+
+
+@pytest.mark.parametrize("jobs", [
+    _salary("JOB SYNTH A", "2500.00", range(1, 9)),
+    (*_salary("JOB SYNTH A", "2500.00", range(1, 6)), *_salary("TEMP SYNTH", "900.00", range(6, 9))),
+])
+def test_a_side_income_never_stands_in_for_a_job_that_ended(tmp_path, jobs):
+    side = tuple(("TRANSFER", m, 3, "FLATMATE SYNTH", "1300.00") for m in range(1, 12))
+    a = _revolut(tmp_path, *side, *_COSTS, *jobs)
+    assert (a.fixed_ratio, a.margin, a.fixed_band) == (None, None, "larger pay has ended, see Fixed")
+
+
+def test_ended_side_jobs_never_hide_a_running_main_job(tmp_path):
+    a = _revolut(tmp_path, *_COSTS, *_salary("ARBEITGEBER SYNTH", "2000.00", range(1, 12)),
+                 *_salary("SIDE SYNTH A", "1100.00", range(1, 5)), *_salary("SIDE SYNTH B", "1100.00", range(1, 5)))
+    assert (a.fixed_ratio, a.margin) == (Decimal("0.5"), Decimal("1000.00"))
+
+
+def test_a_recent_small_credit_never_stands_in_for_pay_that_was_not_found(tmp_path):
+    a = _revolut(tmp_path, *_COSTS, *_SMALL[8:], *(("SALARY", m, 27, f"PAY SYNTH {m}", "2500.00") for m in range(1, 11)))
+    assert (a.income_basis, a.margin) == ("all income", None)
+
+
+def test_irregular_income_from_before_the_salary_never_hides_it(tmp_path):
+    a = _revolut(tmp_path, *_COSTS, *(("TRANSFER", m, 9, f"CLIENT SYNTH {m}", "3000.00") for m in (1, 2, 3)),
+                 *(("SALARY", m, 27, "ARBEITGEBER SYNTH", "2500.00") for m in range(4, 12)))
+    assert (a.income_basis, a.fixed_ratio, a.margin) == ("regular pay", Decimal("0.4"), Decimal("1500.00"))
+
+
+def test_large_one_off_payments_never_replace_the_regular_pay(tmp_path):
+    pay = tuple(("SALARY", m, 27, "ARBEITGEBER SYNTH", "2000.00") for m in range(1, 12))
+    a = _revolut(tmp_path, *_COSTS, *pay, *(("TRANSFER", m, 8, "HOUSE SALE SYNTH", "60000.00") for m in (5, 6)))
+    assert (a.income_basis, a.fixed_ratio, a.margin) == ("regular pay", Decimal("0.5"), Decimal("1000.00"))
+
+
+def test_a_pay_cut_counts_from_the_new_pay(tmp_path):
+    a = _revolut(tmp_path, *_COSTS, *(("SALARY", m, 27, "ARBEITGEBER SYNTH", "4000.00") for m in range(1, 9)),
+                 *(("SALARY", m, 27, "ARBEITGEBER SYNTH", "1250.00") for m in range(9, 12)))
+    assert (a.income_basis, a.fixed_ratio, a.margin) == ("regular pay", Decimal("0.8"), Decimal("250.00"))
+
+
+def test_large_irregular_income_beside_a_small_running_credit_uses_all_income(tmp_path):
+    jobs = tuple(("TRANSFER", m, d, f"CLIENT SYNTH {m}", "5000.00") for m, d in ((1, 20), (3, 9), (5, 2), (8, 28), (10, 4)))
+    a = _revolut(tmp_path, *_SMALL, *_COSTS, *jobs)
+    assert (a.income_basis, a.margin) == ("all income", None)
+
+
+def test_pay_in_two_halves_a_month_uses_all_income(tmp_path):
+    a = _revolut(tmp_path, *_SMALL, *_COSTS,
+                 *(("SALARY", m, d, "ARBEITGEBER SYNTH", "1250.00") for m in range(1, 12) for d in (10, 25)))
+    assert a.income_basis == "all income" and Decimal("0.3") < a.fixed_ratio < Decimal("0.35")
+
+
+def test_several_ended_jobs_and_monthly_interest_never_read_as_all_income(tmp_path):
+    jobs = tuple(("SALARY", m, 27, f"JOB SYNTH {j}", "1000.00") for m in range(1, 10) for j in "ABC")
+    interest = tuple(("INTEREST", m, 1 + m * 5 % 27, f"INTEREST SYNTH {m}", "0.50") for m in range(1, 12))
+    a = _revolut(tmp_path, *_COSTS, *jobs, *interest)
+    assert (a.fixed_ratio, a.fixed_band) == (None, "no running pay, see Fixed")
+
+
+def test_a_change_of_bank_never_hides_the_regular_pay(tmp_path):
+    line = "{},{},2026-{:02d}-{:02d} 08:00:00,2026-{:02d}-{:02d} 09:00:00,{},{},0.00,EUR,COMPLETED,1.00\n"
+    for product, months in (("Current", range(1, 7)), ("Savings", range(7, 13))):
+        rows = [row for m in months for row in (("SALARY", 27, "ARBEITGEBER SYNTH", "2500.00"), ("CARD_PAYMENT", 2, "RENT SYNTH", "-1000.00"),
+                                                ("TRANSFER", 14, f"BUYER SYNTH {m}", "700.00")) for row in [(m, *row)]]
+        (tmp_path / f"{product}.csv").write_text(_REVOLUT_HEAD + "".join(line.format(t, product, m, d, m, d, p, a) for m, t, d, p, a in rows))
+    a = audit([tmp_path])
+    assert (a.income_basis, a.fixed_ratio, a.margin) == ("regular pay", Decimal("0.4"), Decimal("1500.00"))
+
+
+def test_refunds_from_a_shop_in_every_month_still_lower_spending(tmp_path):
+    shop = tuple(("CARD_PAYMENT", m, d, "SHOP SYNTH", "-100.00") for m in range(3, 9) for d in (4, 13, 21))
+    back = tuple(("CARD_REFUND", m, d, "SHOP SYNTH", "50.00") for m in range(3, 9) for d in (9, 24))
+    a = _revolut(tmp_path, *_PAY, *shop, *back)
+    assert a.rate == Decimal(12000 - 1200) / Decimal(12000)
+    assert list(a.streams) == ["arbeitgeber synth"]
 
 
 def test_a_shorter_export_of_one_account_ends_none_of_its_contracts(tmp_path):

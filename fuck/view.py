@@ -81,11 +81,12 @@ def _tile(label: str, value: str, words: str = "", extra: str = "", zone: str = 
             f'<p>{esc(words)}</p>{extra}</div>')
 
 
-def _kpi(label: str, value: Decimal | None, band: str, scale) -> str:
+def _kpi(label: str, value: Decimal | None, band: str, scale, note: str = "") -> str:
     words = band.replace("_", " ")
     if value is None:
         return _tile(label, "n/a", words)
-    return _tile(label, report._pct(value), words, f'{_strip(value, scale)}<p class="rec">{report.REC[label]}</p>', TONE.get(band, ""))
+    note = f"<p>{esc(note)}</p>" if note else ""
+    return _tile(label, report._pct(value), words, f'{note}{_strip(value, scale)}<p class="rec">{report.REC[label]}</p>', TONE.get(band, ""))
 
 
 def _streams(audit: Audit) -> str:
@@ -131,11 +132,11 @@ def _numbers_panel(audit: Audit) -> str:
         na = f"(needs {MIN_MONTHS} months)"
         tiles += [_tile("fixed-cost ratio", "n/a", na), _tile("recurring margin", "n/a", na)]
     else:
-        tiles += [_kpi("fixed-cost ratio", audit.fixed_ratio, audit.fixed_band, FIXED_ZONES),
-                  _tile("recurring margin", f"{audit.margin.quantize(Decimal('0.01'))}", "EUR per month, current prices",
+        tiles += [_kpi("fixed-cost ratio", audit.fixed_ratio, audit.fixed_band, FIXED_ZONES, report.ratio_income(audit)),
+                  _tile("recurring margin", *report.margin(audit),
                         f'<p>{report.plural(len(audit.ended), "ended contract")} left out, see Fixed</p>'
                         if audit.ended else "",
-                        zone="r" if audit.margin < 0 else "")]
+                        zone="r" if audit.margin is not None and audit.margin < 0 else "")]
     tiles += [_streams(audit), _tile("emergency fund", "n/a", "no balances read. Aim for 3-12 months")]
     total = -_fixed_total(audit)
     ranked = audit.fixed[:RANKED]

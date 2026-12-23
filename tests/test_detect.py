@@ -268,3 +268,87 @@ def test_idle_days_count_on_the_account_of_the_last_hit():
     ends = {"Testbank 3000": date(2026, 10, 31), "Revolut Current EUR": date(2026, 8, 20)}
     found = {r.payee: r.ended for r in recurring(sub + stray + moved, months, ends)}
     assert found == {"spotify synth": None, "insurer synth": None}
+
+
+_REFUNDS = [("320.00", (2, 12)), ("700.00", (3, 9)), ("150.00", (4, 16)), ("480.00", (5, 11)), ("260.00", (6, 15))]
+
+
+def test_refunds_and_a_bonus_on_other_days_never_hide_the_salary():
+    rows = _monthly("2500.00", *((m, 27) for m in range(1, 7)), payee="employer")
+    rows += [_tx(a, date(2026, *day), payee="employer") for a, day in [*_REFUNDS, ("9000.00", (5, 20))]]
+    [pay] = recurring(rows, {"Testbank 3000": Decimal(6)})
+    assert (pay.signal, pay.monthly_eur, pay.ended) == ("monthly", Decimal("2500.00"), None)
+
+
+def test_a_refund_in_the_last_three_payments_never_sets_the_price_of_the_salary():
+    rows = _monthly("2500.00", *((m, 27) for m in range(1, 7)), payee="employer")
+    rows += [_tx("410.00", date(2026, 6, 13), payee="employer"), _tx("300.00", date(2026, 7, 5), payee="employer")]
+    assert [r.monthly_eur for r in recurring(rows, THREE)] == [Decimal("2500.00")]
+
+
+def test_a_salary_booked_twice_in_one_calendar_month_keeps_its_price():
+    """A weekend moves the date between the 1st and the 30th."""
+    rows = _monthly("2500.00", (2, 27), (4, 1), (4, 30), (6, 1), (7, 1), (7, 31), payee="employer")
+    assert [r.monthly_eur for r in recurring(rows, THREE)] == [Decimal("2500.00")]
+
+
+def test_a_large_bonus_early_in_a_month_never_ends_a_running_salary():
+    rows = _monthly("2500.00", *((m, 27) for m in range(1, 6)), payee="employer")
+    rows += [_tx("6000.00", date(2026, 5, 2), payee="employer")]
+    [pay] = recurring(rows, THREE, {"Testbank 3000": date(2026, 6, 10)})
+    assert (pay.monthly_eur, pay.ended) == (Decimal("2500.00"), None)
+
+
+def test_larger_transfers_from_the_same_payer_never_end_a_standing_order():
+    rows = _monthly("500.00", *((m, 1) for m in range(1, 7)), payee="parent", booking_type="Dauerauftrag")
+    rows += _monthly("1100.00", (5, 10), (6, 10), payee="parent")
+    [pay] = recurring(rows, THREE, {"Testbank 3000": date(2026, 6, 28)})
+    assert (pay.signal, pay.ended) == ("standing order", None)
+
+
+@pytest.mark.parametrize("old, new", [("4000.00", "1500.00"), ("1000.00", "2500.00")])
+@pytest.mark.parametrize("months", [(11, 12), (10, 11, 12)])
+def test_a_large_change_of_pay_counts_once_it_repeats(old, new, months):
+    rows = _monthly(old, *((m, 27) for m in range(1, months[0])), payee="employer")
+    rows += _monthly(new, *((m, 27) for m in months), payee="employer") + [_tx("90.00", date(2026, 12, 9), payee="employer")]
+    [pay] = recurring(rows, THREE)
+    assert (pay.monthly_eur, pay.ended) == (Decimal(new), None)
+
+
+def test_two_large_bonuses_near_the_end_never_set_the_price():
+    rows = _monthly("2500.00", *((m, 27) for m in range(1, 9)), payee="employer")
+    rows += _monthly("9000.00", (6, 10), (8, 10), payee="employer")
+    assert [r.monthly_eur for r in recurring(rows, THREE)] == [Decimal("2500.00")]
+
+
+def test_a_bonus_in_a_short_export_never_hides_the_salary():
+    rows = _monthly("2500.00", *((m, 27) for m in range(1, 5)), payee="employer") + [_tx("9000.00", date(2026, 3, 10), payee="employer")]
+    assert [r.monthly_eur for r in recurring(rows, THREE)] == [Decimal("2500.00")]
+
+
+def test_a_small_payment_to_the_employer_never_hides_the_salary():
+    rows = _monthly("2500.00", *((m, 27) for m in range(1, 7)), payee="employer") + [_tx("-5.00", date(2026, 3, 3), payee="employer")]
+    rows += [_tx(a, date(2026, *day), payee="employer") for a, day in _REFUNDS]
+    assert [r.monthly_eur for r in recurring(rows, THREE)] == [Decimal("2500.00")]
+
+
+def test_small_payouts_that_make_up_most_of_the_money_are_no_extras():
+    rows = [_tx(a, date(2026, m, d), payee="market") for m in range(1, 7) for a, d in (("300.00", 4), ("300.00", 11), ("310.00", 18), ("700.00", 25))]
+    assert recurring(rows, THREE) == []
+
+
+def test_weekly_payouts_are_no_regular_pay():
+    rows = [_tx(f"{300 + i * 7 % 100}.00", date(2026, 1, 5) + timedelta(days=6 * i), payee="market") for i in range(30)]
+    assert recurring(rows, THREE) == []
+
+
+def test_several_payments_a_month_to_one_shop_are_no_contract():
+    assert recurring(_monthly("-40.00", *((m, d) for m in range(1, 7) for d in (3, 11, 24))), THREE) == []
+
+
+@pytest.mark.parametrize("paid", ["amzn mktp de", "amzn mktp de*ab12"])
+def test_refunds_from_a_shop_that_is_also_paid_are_no_pay(paid):
+    rows = _monthly("-40.00", *((m, d) for m in range(1, 7) for d in (3, 11, 24)), payee=paid)
+    rows += _monthly("90.00", *((m, 19) for m in range(1, 7)), payee="amzn mktp de")
+    rows += _monthly("15.00", *((m, 5) for m in range(1, 7)), payee="amzn mktp de")
+    assert recurring(rows, THREE) == []

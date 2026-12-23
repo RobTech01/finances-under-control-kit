@@ -4,6 +4,7 @@ Rows group by sign, and by mandate, else by payee.
 One SEPA mandate is one contract, even when the payee text varies.
 A group recurs when a row is a standing order.
 It also recurs with MONTHLY_MIN_HITS rows and a median gap in MONTHLY_GAP_DAYS.
+An employer also sends refunds and bonuses on other days, so the cadence and price of pay use the payments of the usual size.
 A mandate alone is no signal, because PayPal or Klarna collect one-off purchases under one mandate.
 Known limit: quarterly and yearly payments show only as standing orders.
 
@@ -55,6 +56,32 @@ def _monthly_cadence(rows: list[Transaction]) -> bool:
     return bool(gaps) and low <= median(gaps) <= high
 
 
+def _usual_size(rows: list[Transaction]) -> list[Transaction]:
+    """Leave out the extras: payments below half or above twice the usual size, beside one of the usual size.
+
+    The usual size is the median of the largest payment per month, over the 5 months around it.
+    A payment with none of the usual size less than a month away is a new pay level.
+    When the smaller payments come to more than the rest, they are no extras, and all rows return.
+    """
+    tops: dict[tuple[int, int], Decimal] = defaultdict(Decimal)
+    for tx in rows:
+        month = tx.booked_date.year, tx.booked_date.month
+        tops[month] = max(tops[month], tx.amount_eur)
+    months = sorted(tops)
+    usual = {}
+    for i, month in enumerate(months):
+        start = max(0, min(i - 2, len(months) - 5))
+        usual[month] = median(tops[m] for m in months[start:start + 5])
+    sized = [(tx, tx.amount_eur / usual[tx.booked_date.year, tx.booked_date.month]) for tx in rows]
+    days = [tx.booked_date for tx, size in sized if Decimal("0.5") <= size <= 2]
+    extra = [(tx, size) for tx, size in sized if not Decimal("0.5") <= size <= 2
+             and any(abs((tx.booked_date - day).days) < MONTHLY_GAP_DAYS[0] for day in days)]
+    left_out = {id(tx) for tx, _ in extra}
+    main = [tx for tx in rows if id(tx) not in left_out]
+    small = sum(tx.amount_eur for tx, size in extra if size < 1)
+    return main if small <= sum(tx.amount_eur for tx in main) else rows
+
+
 def _ended(signal: str, rows: list[Transaction], end: date) -> bool:
     """rows are sorted by date. end is the last booked date of the account of the last hit."""
     if signal == "monthly":
@@ -77,6 +104,22 @@ def group_key(tx: Transaction) -> str:
     return tx.mandate_ref or tx.payee_norm
 
 
+def merchant(payee: str) -> str:
+    """Cut the order reference: "amzn mktp de*ab12" becomes "amzn mktp de".
+
+    PayPal puts the merchant after the star instead.
+    """
+    head, _, tail = (part.strip() for part in payee.partition("*"))
+    if head == "paypal" and tail:
+        return tail
+    return head or payee
+
+
+def refund_key(tx: Transaction) -> str:
+    """Return what refunds net under: the mandate, else the merchant."""
+    return tx.mandate_ref or merchant(tx.payee_norm)
+
+
 def recurring(pool: Iterable[Transaction], months: Mapping[str, Decimal],
               ends: Mapping[str, date] | None = None) -> list[Recurring]:
     """Return recurring groups of EUR rows, largest annual amount first.
@@ -93,19 +136,27 @@ def recurring(pool: Iterable[Transaction], months: Mapping[str, Decimal],
     groups: dict[tuple[str, bool], list[Transaction]] = defaultdict(list)
     for tx in pool:
         groups[(group_key(tx), tx.amount_eur > 0)].append(tx)
+    paid: dict[str, Decimal] = defaultdict(Decimal)
+    for tx in pool:
+        paid[refund_key(tx)] += max(Decimal(0), -tx.amount_eur)
     found = []
-    for (key, _), rows in groups.items():
-        signal = _signal(rows)
+    for (key, credit), rows in groups.items():
+        rows.sort(key=lambda tx: tx.booked_date)
+        signal, hits = _signal(rows), rows
+        total = sum(tx.amount_eur for tx in rows)
+        # Credits from a payee that is mostly paid are refunds, so nothing helps them to look like pay.
+        if credit and signal != "standing order" and paid[refund_key(rows[0])] * 2 < total:
+            main = _usual_size(rows)
+            if _signal(main):
+                signal, hits = "monthly", main
         if signal:
-            total = sum(tx.amount_eur for tx in rows)
             span = max(Decimal(1), *(months[tx.account] for tx in rows))
-            rows.sort(key=lambda tx: tx.booked_date)
-            amounts = [tx.amount_eur for tx in rows]
+            amounts = [tx.amount_eur for tx in hits]
             monthly, was = total / span, None
             last = rows[-1].booked_date
             ended = _ended(signal, rows, max(ends[tx.account] for tx in rows if tx.booked_date == last))
             tail = amounts[-3:]
-            if _monthly_cadence(rows) and (len(tail) == 3 or tail == tail[:1] * 2):
+            if _monthly_cadence(hits) and (len(tail) == 3 or tail == tail[:1] * 2):
                 monthly = median(tail)
                 repeated = [a for a, g in groupby(amounts) if len(list(g)) >= 2]
                 if len(repeated) >= 2 and repeated[-1] == monthly != repeated[-2]:

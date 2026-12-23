@@ -158,11 +158,12 @@ def _variants(a):
         "wealth": replace(a, rate=D("0.25"), rate_band="wealth_building", fixed_band="over_ceiling"),
         "no running pay": replace(a, fixed=(), fixed_ratio=None, fixed_band="no running pay, see Fixed"),
         "no payees": replace(a, payees=()),
+        "regular pay": replace(a, income_basis="regular pay", margin=D("-12.30")),
     }
 
 
 @pytest.mark.parametrize("name", ["fixtures", "no check line", "one issue", "none rate", "two streams",
-                                  "short months", "off-scale", "wealth", "no running pay", "no payees"])
+                                  "short months", "off-scale", "wealth", "no running pay", "no payees", "regular pay"])
 def test_numbers_panel_shows_every_section_2_value_next_to_its_own_label(fixtures_audit, name):
     a = _variants(fixtures_audit)[name]
     tiles = _tiles(_panel(view.html(a), "numbers"))
@@ -198,6 +199,12 @@ def test_numbers_panel_draws_a_band_strip_per_band_kpi_with_labelled_edges(fixtu
     assert panel.count('class="mk"') == 2
     assert "n/a" in _panel(view.html(replace(fixtures_audit, months=D(1))), "numbers")
     assert _panel(view.html(replace(fixtures_audit, months=D(1))), "numbers").count('<span class="strip"') == 1
+
+
+def test_the_income_behind_the_ratio_shows_on_the_phone(fixtures_audit):
+    """The phone layout hides .rec, so this line is no part of it."""
+    tile = re.search(r'<div class="tile fixed-cost-ratio">.*?</div>', view.html(fixtures_audit), re.S).group(0)
+    assert re.search(r"<p>of EUR [\d.]+ per month, all income</p>", tile)
 
 
 @pytest.mark.parametrize("margin, cls", [(D("-401.84"), "val cr"), (D("0"), "val c"), (D("120.50"), "val c")])

@@ -69,6 +69,14 @@ def test_under_three_months_the_ratio_and_margin_rows_say_n_a(fixtures_audit):
     assert "EUR per month, current prices" in ok and "EUR per month" not in short
 
 
+def test_a_payee_without_a_name_says_so(fixtures_audit):
+    """Interest from Trade Republic has no payee. A number with no label beside it helps nobody."""
+    one = Decimal(1)
+    page = report.render(replace(fixtures_audit, streams={"": one}, payees=(("", Decimal(5), one, 2),)))
+    assert f"\n   {'income streams':<19}{'100.0%':>8}  no name\n" in page
+    assert f"\n   {'no name':<30} {'EUR 5.00':>14} " in page
+
+
 def test_a_missing_paypal_export_is_named_only_when_bank_debits_prove_it(fixtures_audit):
     no_paypal = tuple(f for f in fixtures_audit.files if f.dialect != "paypal")
     proven = report.render(replace(fixtures_audit, files=no_paypal, paypal_spending=Decimal("12.5")))

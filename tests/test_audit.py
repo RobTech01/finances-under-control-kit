@@ -161,6 +161,46 @@ def test_bank_debit_to_paypal_outside_its_span_is_named_once(tmp_path, paypal, d
     assert max(map(len, page.splitlines())) <= 72
 
 
+def _paypal(folder, name, *days):
+    header, row = (FIXTURES / "paypal_activity.csv").read_text(encoding="utf-8-sig").splitlines()[:2]
+    (folder / name).write_text("\n".join([header, *(
+        row.replace("01/06/2026", day).replace("TESTTXN00000001", f"{name}{i}") for i, day in enumerate(days))]) + "\n")
+
+
+def test_a_bank_debit_in_a_hole_between_two_paypal_files_counts_as_spending(tmp_path):
+    """No PayPal row explains it, so leaving it out would lower the spending.
+
+    The bank books up to 4 business days after PayPal, so the debit of 2024-12-26 belongs to the first file.
+    """
+    _paypal(tmp_path, "pp-2024.csv", "02/01/2024", "20/12/2024")
+    _paypal(tmp_path, "pp-2026.csv", "05/01/2026", "20/12/2026")
+    paypal = ("Cdtr", "PayPal Europe S.a r.l.")
+    _file(tmp_path, ("10.00", "DBIT", "2024-06-03", *paypal), ("11.00", "DBIT", "2024-12-26", *paypal),
+          ("40.00", "DBIT", "2025-02-03", *paypal), ("60.00", "DBIT", "2026-01-02", *paypal),
+          ("13.00", "DBIT", "2026-01-05", *paypal))
+    result = audit([tmp_path], today=date(2026, 12, 23))
+    assert result.paypal_gaps == ((date(2024, 12, 20), date(2026, 1, 5), Decimal("100.00")),)
+    assert result.paypal_spending == Decimal("100.00")
+    page = render(result)
+    assert ("   The PayPal files have no rows from 2024-12-20 to 2026-01-05.\n"
+            "      Bank debits to PayPal in that time (EUR 100.00) count as spending.\n") in page
+    assert max(map(len, page.splitlines())) <= 72
+
+
+def test_a_quiet_time_between_two_paypal_files_is_no_hole_without_a_bank_debit(tmp_path):
+    _paypal(tmp_path, "pp-2024.csv", "02/01/2024", "20/12/2024")
+    _paypal(tmp_path, "pp-2026.csv", "05/01/2026", "20/12/2026")
+    result = audit([tmp_path], today=date(2026, 12, 23))
+    assert result.paypal_gaps == () and "The PayPal files have no rows" not in render(result)
+
+
+def test_a_short_break_between_two_paypal_files_stays_covered(tmp_path):
+    _paypal(tmp_path, "pp-1.csv", "02/01/2026", "20/05/2026")
+    _paypal(tmp_path, "pp-2.csv", "20/06/2026", "20/12/2026")  # 31 days later
+    _file(tmp_path, ("40.00", "DBIT", "2026-06-08", "Cdtr", "PayPal Europe S.a r.l."))
+    assert audit([tmp_path], today=date(2026, 12, 23)).paypal_spending == 0
+
+
 @pytest.mark.parametrize(("other", "overlap"), [
     ("revolut_eur_window.csv", True), ("revolut_usd.csv", False),
 ])

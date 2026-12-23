@@ -8,7 +8,7 @@ from __future__ import annotations
 import dataclasses
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_FLOOR, Decimal
@@ -149,12 +149,13 @@ def is_paypal_funding(tx: Transaction) -> bool:
     )
 
 
-def _one_leg_route(tx: Transaction, paypal_span: tuple[date, date] | None) -> str | None:
+def _one_leg_route(tx: Transaction, paypal_spans: Sequence[tuple[date, date]]) -> str | None:
     """Return the route of a transfer that needs no partner, else None.
 
-    A bank debit to PayPal is a transfer only while the PayPal export covers its date.
+    A bank debit to PayPal is a transfer only while a PayPal export covers its date.
     There the purchase itself is in the data. Outside, the debit is the only record and stays spending.
     The bank books up to WINDOW_BUSINESS_DAYS after PayPal.
+    Known limit: a later booking of the last purchase before a gap, or before the end, counts twice.
     """
     key = _type(tx)
     if key == ("revolut", "EXCHANGE") and tx.amount_eur is not None and tx.amount_eur < 0:
@@ -164,12 +165,10 @@ def _one_leg_route(tx: Transaction, paypal_span: tuple[date, date] | None) -> st
     template = _ONE_LEG_TYPES.get(key)
     if template is not None:
         return template.format(account=tx.account)
-    if (
-        paypal_span is not None
-        and is_paypal_funding(tx)
-        and paypal_span[0] <= tx.booked_date
-        and (tx.booked_date <= paypal_span[1]
-             or business_days_between(paypal_span[1], tx.booked_date) <= WINDOW_BUSINESS_DAYS)
+    if is_paypal_funding(tx) and any(
+        first <= tx.booked_date
+        and (tx.booked_date <= last or business_days_between(last, tx.booked_date) <= WINDOW_BUSINESS_DAYS)
+        for first, last in paypal_spans
     ):
         return f"{tx.account} to PayPal"
     return None
@@ -184,9 +183,10 @@ def _own_route(tx: Transaction, self_ibans: dict[str, str]) -> str:
     return f"{other} to {tx.account}" if tx.amount_eur > 0 else f"{tx.account} to {other}"
 
 
-def net(transactions: Iterable[Transaction]) -> Netted:
+def net(transactions: Iterable[Transaction], paypal_gaps: Iterable[tuple[date, date]] = ()) -> Netted:
     """Split rows into flows, transfers and unmatched candidates. The input order does not matter.
 
+    paypal_gaps holds (last day before, first day after) for each hole between the PayPal files.
     Own money is never income or spending, even when its other leg is missing.
     A row is own money when its counterparty IBAN is an exported account.
     Such rows also teach the holder names. A payee that holds one, or lies inside one, is own money too.
@@ -207,7 +207,9 @@ def net(transactions: Iterable[Transaction]) -> Netted:
         ):
             own.add(i)
     paypal_days = [tx.booked_date for tx in rows if tx.source == "paypal"]
-    paypal_span = (min(paypal_days), max(paypal_days)) if paypal_days else None
+    edges = sorted(d for gap in paypal_gaps for d in gap)
+    edges = [min(paypal_days), *edges, max(paypal_days)] if paypal_days else []
+    paypal_spans = list(zip(edges[::2], edges[1::2]))
     candidates = {
         i
         for i, tx in enumerate(rows)
@@ -238,7 +240,7 @@ def net(transactions: Iterable[Transaction]) -> Netted:
     for i, tx in enumerate(rows):
         if i in paired:
             continue
-        route = _one_leg_route(tx, paypal_span)
+        route = _one_leg_route(tx, paypal_spans)
         if route is None and i in own and tx.amount_eur is not None:
             route = _own_route(tx, self_ibans)
         if route is not None:

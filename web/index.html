@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src blob:; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -27,8 +27,10 @@
 <h1 id="t-first" class="lead" tabindex="-1">See your savings rate and fixed costs from your bank exports.</h1>
 <p class="p">Your files stay on this device, and you need no account.</p>
 <button class="btn blue" type="button" data-act="pick">Choose files</button>
+<p class="small drop">Or drop them anywhere on this page.</p>
+<button id="n-files" class="lnk" type="button" data-act="files" hidden></button>
 <button class="lnk" type="button" data-act="guide">How do I get my exports?</button>
-<button class="lnk" type="button" data-act="sample">Try sample data</button>
+<button id="n-sample" class="lnk" type="button" data-act="sample">Try sample data</button>
 </section>
 
 <section id="v-guide" data-view="guide" aria-labelledby="t-guide" hidden>
@@ -63,13 +65,20 @@
 
 <section id="v-report" data-view="report" aria-labelledby="t-report" hidden>
 <h1 id="t-report" class="sr" tabindex="-1">Report</h1>
-<div class="actions">
-<button class="btn" type="button" data-act="new">New report</button>
+<div id="r-sample" class="hint">
+<span>This is sample data.</span>
+<button class="btn blue" type="button" data-act="pick">Choose your files</button>
+</div>
+<div id="r-own" class="actions">
+<button class="btn" type="button" data-act="pick">Add more files</button>
 <button class="btn blue" type="button" data-act="share">Share as text</button>
 </div>
+<ul id="r-warn" class="warn" role="status"></ul>
 <p id="r-status" class="small" role="status"></p>
 <textarea id="r-text" class="share" readonly hidden aria-label="Report as text"></textarea>
-<iframe id="r-frame" class="frame" title="Report" sandbox="allow-same-origin"></iframe>
+<div id="r-report"></div>
+<button id="r-files" class="lnk" type="button" data-act="files"></button>
+<button class="lnk" type="button" data-act="new">New report</button>
 <p class="small">Closing this tab clears the report.</p>
 <div id="r-install" class="hint" hidden>
 <span>To keep this page: tap Share, then Add to Home Screen.</span>

@@ -1,6 +1,7 @@
 """The audit as one static HTML page: a window with a sidebar of five tabs.
 
-The tabs switch with CSS :target alone, so the page needs no script and its CSP allows none.
+The tabs are radio buttons that CSS reads, so the page needs no script and its CSP allows none.
+The phone page draws the same style and window inside its own document, in a shadow root.
 Transfers and Logs are slices of report.render(), and the other tabs use the formatters of report.
 So the page and the text report cannot disagree.
 """
@@ -116,7 +117,7 @@ def _fixed_total(audit: Audit) -> Decimal:
 
 
 def _payee_rows(audit: Audit, limit: int | None = None) -> list[tuple[str, ...]]:
-    return [(report._ascii(name)[:30], report._eur(eur), report._pct(share), str(n))
+    return [(report.payee(name)[:30], report._eur(eur), report._pct(share), str(n))
             for name, eur, share, n in audit.payees[:limit]]
 
 
@@ -124,7 +125,7 @@ def _numbers_panel(audit: Audit) -> str:
     tiles = []
     if n := report.issues(audit):
         count = report.plural(n, "issue")
-        tiles.append(f'<div class="tile check"><h3>check</h3><a class="val c" href="#logs">{count}</a></div>')
+        tiles.append(f'<div class="tile check"><h3>check</h3><label class="val c" for="tab-logs">{count}</label></div>')
     tiles.append(_kpi("savings rate", audit.rate, audit.rate_band, SAVINGS_ZONES))
     if report.too_short(audit.months):
         na = f"(needs {MIN_MONTHS} months)"
@@ -138,7 +139,7 @@ def _numbers_panel(audit: Audit) -> str:
     tiles += [_streams(audit), _tile("emergency fund", "n/a", "no balances read. Aim for 3-12 months")]
     total = -_fixed_total(audit)
     ranked = audit.fixed[:RANKED]
-    fixed = (_table(("payee", "per month"), [(report._ascii(r.payee)[:28], report._eur(-r.monthly_eur)) for r in ranked],
+    fixed = (_table(("payee", "per month"), [(report.payee(r.payee)[:28], report._eur(-r.monthly_eur)) for r in ranked],
                     [f"{r.monthly_eur / total * 100:.1f}%" if total else "0%" for r in ranked])
              if ranked else "<p>none detected</p>")
     more = f"<p class=\"note\">{len(audit.fixed) - RANKED} more in Fixed.</p>" if len(audit.fixed) > RANKED else ""
@@ -152,7 +153,7 @@ SIGNALS = ("standing order", "monthly")  # Fixed groups, in this order.
 
 def _payee(r: Recurring, amount: Decimal) -> str:
     """Return the start of a Fixed row: amount, first letter in a circle, payee and signal."""
-    name = report._ascii(r.payee)
+    name = report.payee(r.payee)
     initial = next((c.upper() for c in name if c.isalnum()), "")
     return (f'<span class="amt">{report._eur(amount)}</span><i class="ini" aria-hidden="true">{esc(initial)}</i>'
             f'<span class="who">{esc(name[:28])}</span><span class="sig">{esc(r.signal)}</span>')
@@ -207,13 +208,18 @@ def _text_panel(lines: list[str]) -> str:
     return f"<pre>{esc(chr(10).join(lines[1:]))}</pre>"
 
 
+def _each_tab(selector: str) -> str:
+    """Return a selector list with one entry per tab. The word TAB stands for its id."""
+    return ",\n".join(selector.replace("TAB", t.lower()) for t in TABS)
+
+
 _TOKENS = """\
-:root { --bg: #fff; --side-top: #efeeeb; --side-bot: #ecebe8; --side-edge: #e4e3e1; --desk: #d9d9d9;
+:root, :host { --bg: #fff; --side-top: #efeeeb; --side-bot: #ecebe8; --side-edge: #e4e3e1; --desk: #d9d9d9;
   --sel: rgba(0,0,0,.07); --pill: rgba(255,255,255,.92); --field: #f4f4f6;
   --t1: #1d1d1f; --t2: #3a3a3a; --t3: #6e6e6e; --t4: #6b6560; --line: #eaeaea; --nav: #5f8fd6;
   --red: #c9372c; --orange: #b35f00; --green: #1f8a3a; --blue: #007aff; --bar: #9db9e0; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #1f1f1f; --side-top: #2e2b29; --side-bot: #2a2826; --side-edge: #111; --desk: #111;
+  :root, :host { --bg: #1f1f1f; --side-top: #2e2b29; --side-bot: #2a2826; --side-edge: #111; --desk: #111;
     --sel: rgba(255,255,255,.1); --pill: rgba(62,62,62,.92); --field: #2c2c2e;
     --t1: #ececec; --t2: #cfcfcf; --t3: #9a9a9a; --t4: #a09890; --line: #333; --nav: #6ea0ec;
     --red: #ff6b5f; --orange: #ffa53a; --green: #30d158; --blue: #0a84ff; --bar: #5a7aa8; }
@@ -221,19 +227,20 @@ _TOKENS = """\
 """
 _STYLE = _TOKENS + """\
 * { box-sizing: border-box; margin: 0; }
-body { background: var(--desk); color: var(--t1); padding: 24px;
-  font: 13px/1.35 -apple-system, "SF Pro Text", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+body { background: var(--desk); padding: 24px; }
 .win { display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: 56px 1fr; max-width: 1100px;
+  color: var(--t1); font: 13px/1.35 -apple-system, "SF Pro Text", system-ui, sans-serif; font-variant-numeric: tabular-nums;
   min-height: 560px; margin: 0 auto; background: var(--bg); border-radius: 12px; overflow: hidden;
   box-shadow: 0 0 0 .5px rgba(0,0,0,.2), 0 12px 40px rgba(0,0,0,.25); }
 .side { grid-row: 1 / 3; position: relative; padding: 56px 10px 14px 12px; border-right: 1px solid var(--side-edge);
   background: linear-gradient(var(--side-top), var(--side-bot)); }
 .lights { position: absolute; left: 19px; top: 21px; display: flex; gap: 9px; }
 .lights i { width: 14px; height: 14px; border-radius: 50%; background: var(--c); }
-.side a { display: block; margin: 3px 0; padding: 6px 9px; border-radius: 8px; font-size: 14px; color: var(--t1); text-decoration: none; }
-body:not(:has(.pane > section:target)) a[href="#numbers"],
-""" + ",\n".join(f'body:has(#{t.lower()}:target) a[href="#{t.lower()}"]' for t in TABS[1:]) + """ { background: var(--sel); font-weight: 600; }
-.side a:focus-visible { outline: 2px solid var(--blue); }
+.win > input { position: fixed; top: 0; opacity: 0; pointer-events: none; }  /* fixed, so a focus never scrolls the page */
+label { cursor: pointer; }
+.side label { display: block; margin: 3px 0; padding: 6px 9px; border-radius: 8px; font-size: 14px; }
+""" + _each_tab('#tab-TAB:checked ~ .side label[for="tab-TAB"]') + """ { background: var(--sel); font-weight: 600; }
+""" + _each_tab('#tab-TAB:focus-visible ~ .side label[for="tab-TAB"]') + """ { outline: 2px solid var(--blue); }
 .side .sub { display: flex; justify-content: space-between; margin: -2px 0 3px 14px; padding: 3px 9px; font-size: 12.5px; color: var(--t3); }
 .side .sub b { font-weight: 500; }
 .tb { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 0 20px 0 16px; }
@@ -242,22 +249,23 @@ body:not(:has(.pane > section:target)) a[href="#numbers"],
 .pill span, .run { color: var(--t3); font-weight: 400; }
 .run { margin-left: auto; }
 .pane { padding: 4px 20px 24px; min-width: 0; }
-.pane > section { display: none; scroll-margin-top: 400px; }  /* a followed link keeps the window top in view */
-body:not(:has(.pane > section:target)) #numbers, .pane > section:target { display: block; }
+.pane > section { display: none; }
+""" + _each_tab("#tab-TAB:checked ~ .pane > #TAB") + """ { display: block; }
 h1, h2 { color: var(--t1); letter-spacing: -.2px; }
 h2 { margin: 22px 0 8px; padding-bottom: 6px; font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--line); }
 h1 { margin: 10px 0 4px; font-size: 22px; font-weight: 600; }
 .note, .rec, th, .sig, .was { color: var(--t3); }
 .privacy { margin: 0 20px 4px; color: var(--t4); font-size: 12px; }
+:host .privacy, :host .lights { display: none; }  /* The phone page writes no file and has its own frame. */
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 18px 20px; margin-top: 10px; }
 .tile { min-width: 0; }
 .tile h3 { padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 600; }
 .tile h3::first-letter { text-transform: uppercase; }
 .tile p { margin-top: 2px; color: var(--t2); } .tile .val { display: block; margin-top: 14px; font-size: 26px; font-weight: 600; }
 .tile .rec { font-size: 12px; color: var(--t3); }
-.tile.check { position: relative; } .tile.check a { color: var(--orange); text-decoration: none; }
-.tile.check a::before { content: ""; position: absolute; inset: 0; }  /* the whole tile is the link */
-.tile.check a::after { content: " \\203A"; color: var(--t3); }
+.tile.check { position: relative; } .tile.check label { color: var(--orange); }
+.tile.check label::before { content: ""; position: absolute; inset: 0; }  /* a tap on any part of the tile works */
+.tile.check label::after { content: " \\203A"; color: var(--t3); }
 .cr { color: var(--red); } .co, .cy { color: var(--orange); } .cl, .cg { color: var(--green); }
 .tile ul { margin: 12px 0 0; padding: 0; list-style: none; }
 .tile li { position: relative; padding: 3px 0 7px; }
@@ -295,12 +303,15 @@ h3.grp span { font-weight: 400; color: var(--t3); }
 .total { margin-top: 8px; font-size: 13px; font-weight: 600; white-space: pre-wrap; }  /* keeps the report's column spaces */
 pre { overflow-x: auto; margin-top: 12px; font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
 @media (max-width: 700px) {  /* phone: the three KPIs as large numbers, issues on top, the rest in its own tab */
-  body { padding: 0; background: var(--bg); } .win { display: block; border-radius: 0; box-shadow: none; min-height: 0; }
+  body { padding: 0; background: var(--bg); }
+  .win { display: block; border-radius: 0; box-shadow: none; min-height: 0; overflow: visible; }
   .lights, .privacy, .rec, .run, .tb .pill:first-child, #numbers h1, #numbers h2, #numbers table, #numbers .note,
   .tile.emergency-fund, .tile.income-streams i, .bc, .side .sub { display: none; }
-  .side { padding: 8px 12px 0; border-right: 0; background: var(--bg); } .side nav { display: flex; gap: 0 2px; }
+  /* the tabs stay in reach on a long tab */
+  .side { position: sticky; top: 0; z-index: 1; padding: 8px 12px 0; border-right: 0; background: var(--bg); }
+  .side nav { display: flex; gap: 0 2px; }
   /* a finger needs 44px; the five tabs share a 320px row, so none sits off-screen */
-  .side nav a { flex: 1 0 auto; min-height: 44px; box-sizing: border-box; margin: 0; padding: 13px 4px; font-size: 13px; text-align: center; }
+  .side label { flex: 1 0 auto; min-height: 44px; box-sizing: border-box; margin: 0; padding: 13px 4px; font-size: 13px; text-align: center; }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; }  /* a cut-off log line hides the reason it reports */
   .tb { padding: 4px 12px 0; border: 0; background: none; }
   .tb .pill { padding: 0; border: 0; box-shadow: none; background: none; font-size: 12px; color: var(--t3); white-space: normal; }
@@ -341,7 +352,8 @@ def html(audit: Audit) -> str:
              f"{period} <span>{report.months(audit)} months</span>"]
     # A count with no amount, because ended costs are out of the totals. No link, because Fixed shows them.
     ended = f'<span class="sub">Ended <b>{len(audit.ended)}</b></span>' if audit.ended else ""
-    nav = "".join(f'<a href="#{t.lower()}">{t}</a>' + (ended if t == "Fixed" else "") for t in TABS)
+    tabs = "".join(f'<input type="radio" name="tab" id="tab-{t.lower()}"{" checked" * (t == TABS[0])}>' for t in TABS)
+    nav = "".join(f'<label for="tab-{t.lower()}">{t}</label>' + (ended if t == "Fixed" else "") for t in TABS)
     sections_html = "\n".join(f'<section id="{t.lower()}"><h1>{t}</h1>{body}</section>' for t, body in panels)
     return f"""<!doctype html>
 <html lang="en">
@@ -356,6 +368,7 @@ def html(audit: Audit) -> str:
 </head>
 <body>
 <div class="win">
+{tabs}
 <aside class="side"><span class="lights" aria-hidden="true"><i style="--c:#ff5f57"></i><i style="--c:#febc2e"></i><i style="--c:#28c840"></i></span>
 <nav aria-label="Report sections">{nav}</nav></aside>
 <header class="tb">{"".join(f'<span class="pill">{f}</span>' for f in facts)}<span class="run">Run {audit.run_date}</span></header>

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -17,6 +18,7 @@ from fuck.normalize import TYPED_SOURCES, NettingSummary, is_paypal_funding, net
 
 DAYS_PER_MONTH = Decimal("30.4375")  # 365.25 / 12
 EXPORT_SUFFIXES = (".csv", ".xml")
+MAX_GAP = 31  # Days without a row between two files of one source. More is a hole.
 
 
 class InputError(Exception):
@@ -48,6 +50,7 @@ class Audit:
     duplicates: int                  # Rows dropped as duplicates across files.
     overlaps: tuple[tuple[str, str, date, date], ...]  # Files that share dates and whose rows may not dedup.
     paypal_spending: Decimal         # Bank debits to PayPal that stay counted as spending.
+    paypal_gaps: tuple[tuple[date, date, Decimal], ...]  # Part of it: (last day before, first day after, EUR).
     unseen: tuple[tuple[str, Decimal], ...]  # (hint, EUR paid there) per format with no file.
     rows: int                        # Transactions after dedup.
     first: date | None
@@ -198,6 +201,16 @@ def _overlaps(files: list[FileFacts]) -> tuple[tuple[str, str, date, date], ...]
     )
 
 
+def gaps(spans: Iterable[tuple[date, date]]) -> list[tuple[date, date]]:
+    """Return (last day before, first day after) for each hole between the files of one source."""
+    found, end = [], None
+    for first, last in sorted(spans):
+        if end and (first - end).days > MAX_GAP:
+            found.append((end, first))
+        end = max(end or last, last)
+    return found
+
+
 def months_between(first: date, last: date) -> Decimal:
     return Decimal((last - first).days + 1) / DAYS_PER_MONTH
 
@@ -219,10 +232,11 @@ def audit(paths: list[Path], today: date | None = None) -> Audit:
         raise InputError(failures)
 
     rows = normalize(tx for r in results for tx in r.transactions)
-    netted = net(rows)
+    facts = [file_facts(f.name, r) for f, r in zip(files, results)]
+    paypal_gaps = gaps((f.first, f.last) for f in facts if f.dialect == "paypal" and f.first)
+    netted = net(rows, paypal_gaps)
     pool = [tx for tx in netted.flows + netted.unmatched if tx.amount_eur is not None]
     flows = [tx for tx in netted.flows if tx.amount_eur is not None]
-    facts = [file_facts(f.name, r) for f, r in zip(files, results)]
     spans: dict[str, list[date]] = defaultdict(list)
     for tx in rows:
         spans[tx.account].append(tx.booked_date)
@@ -268,6 +282,8 @@ def audit(paths: list[Path], today: date | None = None) -> Audit:
         duplicates=sum(f.rows for f in facts) - len(rows),
         overlaps=_overlaps(facts),
         paypal_spending=-_sum(tx.amount_eur for tx in pool if is_paypal_funding(tx)),
+        paypal_gaps=tuple((a, b, eur) for a, b in paypal_gaps if (eur := -_sum(  # A quiet time is no proof.
+            tx.amount_eur for tx in pool if is_paypal_funding(tx) and a < tx.booked_date < b))),
         unseen=_unseen(pool, {f.dialect for f in facts}),
         rows=len(rows),
         first=first,

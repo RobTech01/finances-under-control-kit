@@ -38,6 +38,9 @@ a { color:var(--blue); text-underline-offset:3px; }
 a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible {
   outline:3px solid var(--blue); outline-offset:2px; }
 
+.drop { display:none; }
+@media (hover: hover) { .drop { display:block; } }  /* a phone has nothing to drop */
+
 /* guide */
 .ticks { border:0; margin:0; padding:0; }
 .tick { min-height:44px; display:flex; align-items:center; gap:12px; cursor:pointer; }
@@ -81,9 +84,9 @@ progress { width:100%; height:10px; border-radius:5px; accent-color:var(--blue);
 
 /* report */
 .actions { display:flex; gap:10px; } .actions .btn { flex:1; min-width:0; padding:0 8px; }
-.frame { width:100%; height:600px; min-height:320px; border:0; border-radius:12px;
-  box-shadow:0 0 0 1px var(--line); background:var(--bg); }
+@media (max-width: 700px) { #r-report { margin:0 -12px; } }  /* its own padding is 12px, so its text lines up with the page */
 .hint { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 12px; border-radius:10px; background:var(--field); color:var(--t2); }
+.hint .btn { width:auto; min-height:44px; font-size:16px; }
 textarea.share { width:100%; min-height:160px; padding:8px; border:1px solid var(--line); border-radius:8px; background:var(--field); color:var(--t1);
   font:13px/1.35 ui-monospace,"SF Mono",Menlo,monospace; }
 
@@ -100,3 +103,5 @@ footer .small code { font:inherit; }
 .legal a { display:inline-flex; align-items:center; min-height:44px; }
 .legal p, .legal address { margin:8px 0; color:var(--t2); font-style:normal; overflow-wrap:anywhere; }
 .legal .en { padding:10px 12px; border-radius:10px; background:var(--field); }
+
+@media print { footer, #v-report > :not(#r-report) { display:none !important; } }

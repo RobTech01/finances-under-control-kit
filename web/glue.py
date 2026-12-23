@@ -16,13 +16,12 @@ from datetime import date
 from pathlib import Path, PurePosixPath
 
 from fuck import dialects, view
-from fuck.audit import EXPORT_SUFFIXES, InputError, audit, file_facts, months_between
+from fuck.audit import EXPORT_SUFFIXES, InputError, audit, file_facts, gaps, months_between
 from fuck.detect import MIN_MONTHS
 from fuck.normalize import TYPED_SOURCES
 from fuck.report import plural, render, too_short
 
 MAX_MEMBER = 64 * 1024 * 1024  # Bytes of one ZIP member after unpacking.
-MAX_GAP = 31  # Days without a row between two files of one source, before the page asks.
 MAX_TOTAL = 256 * 1024 * 1024  # Bytes of all members of one ZIP after unpacking.
 OFFICE = {"[Content_Types].xml", "mimetype"}  # An .xlsx or .ods is a ZIP that holds one of these.
 
@@ -114,14 +113,10 @@ def check(inspections: list[dict], ticked_keys: list[str]) -> list[str]:
             for source in [i["key"]] if i["key"] in TYPED_SOURCES else i["accounts"]:
                 spans[source].append((date.fromisoformat(i["first"]), date.fromisoformat(i["last"])))
     for files in spans.values():  # One source covers one period with all its files, so a hole needs a warning.
-        files.sort()
-        end = files[0][1]
-        for start, stop in files[1:]:
-            if (start - end).days > MAX_GAP:
-                warnings.append(f"One source has no rows from {end} to {start}. Check that no export is missing.")
-            end = max(end, stop)
+        warnings += [f"One source has no rows from {end} to {start}. Check that no export is missing."
+                     for end, start in gaps(files)]
     if spans:
-        first = max(files[0][0] for files in spans.values())
+        first = max(min(start for start, _ in files) for files in spans.values())
         last = min(max(stop for _, stop in files) for files in spans.values())
         if first > last:
             warnings.append("The files share no dates. Export the same period from each source.")

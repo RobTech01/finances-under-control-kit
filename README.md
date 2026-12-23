@@ -42,7 +42,7 @@ uses only the standard library.
 ```bash
 git clone https://github.com/RobTech01/finances-under-control-kit.git
 cd finances-under-control-kit
-python3 -m fuck audit tests/fixtures/
+python3 -m fuck audit web/samples/
 ```
 
 That prints the page for the invented sample exports in this repo. For

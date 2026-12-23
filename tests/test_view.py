@@ -69,13 +69,17 @@ def _panel(page: str, tab: str) -> str:
     return re.search(rf'<section id="{tab}".*?</section>', page, re.S).group(0)
 
 
-def test_html_is_a_window_with_one_sidebar_link_and_one_panel_per_tab(fixtures_audit):
-    page = view.html(fixtures_audit).split("</style>")[1]  # the markup; the CSS names the links too
-    nav = page[page.index("<nav"):page.index("</nav>")]  # panels may link to a tab too (issues to Logs)
+def test_html_is_a_window_with_one_radio_one_label_and_one_panel_per_tab(fixtures_audit):
+    style, page = view.html(fixtures_audit).split("</style>")
+    nav = page[page.index("<nav"):page.index("</nav>")]  # panels may hold a label too (issues to Logs)
     for tab in ("numbers", "fixed", "variable", "transfers", "logs"):
-        assert nav.count(f'href="#{tab}"') == 1 and page.count(f'<section id="{tab}"') == 1
+        assert nav.count(f'for="tab-{tab}"') == 1 and page.count(f'<section id="{tab}"') == 1
+        assert page.count(f'<input type="radio" name="tab" id="tab-{tab}"') == 1
+        assert f"#tab-{tab}:checked ~ .pane > #{tab}" in style
     assert [t.lower() for t in view.TABS] == ["numbers", "fixed", "variable", "transfers", "logs"]
-    assert re.findall(r"<a [^>]*>(.*?)</a>", nav) == list(view.TABS)  # tab links in order; sub-rows are spans
+    assert re.findall(r"<label [^>]*>(.*?)</label>", nav) == list(view.TABS)  # in order; sub-rows are spans
+    assert re.findall(r'id="([a-z-]+)" checked>', page) == ["tab-numbers"]
+    assert page.index("<input") < page.index("<aside")  # The selector ~ reaches later siblings only.
 
 
 def test_sidebar_counts_ended_groups_under_fixed_without_an_amount(fixtures_audit):
@@ -87,7 +91,7 @@ def test_sidebar_counts_ended_groups_under_fixed_without_an_amount(fixtures_audi
     assert n > 0
     side = nav(fixtures_audit)
     assert _text(side).startswith(f"Numbers Fixed Ended {n} Variable") and "EUR" not in side
-    assert 'href="#ended"' not in side  # :target switches whole sections only; Fixed holds the ended rows
+    assert 'for="tab-ended"' not in side  # The count is no tab. Fixed holds the ended rows.
     assert "Ended" not in nav(replace(fixtures_audit, ended=()))
 
 
@@ -97,11 +101,20 @@ def test_html_has_no_script_and_the_exact_csp(fixtures_audit):
     assert '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">' in page
 
 
-def test_html_switches_views_by_target_and_prints_every_panel(fixtures_audit):
+def test_html_needs_no_address_to_switch_tabs_and_prints_every_panel(fixtures_audit):
+    """The phone page draws the same markup in its own document, where a #link would change the address."""
     page = view.html(fixtures_audit)
-    assert ":target" in page and "@media print" in page and "prefers-color-scheme: dark" in page
+    assert ":target" not in page and "href=" not in page
+    assert "@media print" in page and "prefers-color-scheme: dark" in page
     assert "max-width: 700px" in page and "holds bank data" in page
     assert " hidden" not in page.split("</style>")[1]  # no panel is hidden in the markup
+
+
+def test_the_style_also_works_inside_a_shadow_root(fixtures_audit):
+    """A shadow root has no :root and no body, so the colours and the font sit on :host and .win."""
+    style = view.html(fixtures_audit).split("<style>")[1].split("</style>")[0]
+    assert style.count(":root, :host {") == 2 and style.count(":root") == 2
+    assert "font: 13px" not in re.search(r"^body \{.*?\}", style, re.S | re.M).group(0)
 
 
 def test_html_is_self_contained_and_small(fixtures_audit):
@@ -117,7 +130,7 @@ def test_toolbar_shows_facts_only(fixtures_audit):
     for fact in (report.plural(len(a.files), "file"), report.plural(a.rows, "row"), f"{a.first} to {a.last}",
                  f"{a.months.quantize(D('0.1'))} months", f"Run {a.run_date}"):
         assert fact in bar, fact
-    assert "<button" not in page and "<input" not in page
+    assert "<button" not in page and "<input" not in page[page.index("<header"):]
 
 
 def _report_rows(audit):
@@ -169,7 +182,7 @@ def test_issues_tile_is_the_count_alone_and_opens_logs(fixtures_audit, name, cou
     panel = _panel(view.html(_variants(fixtures_audit)[name]), "numbers")
     tile = re.search(r'<div class="tile check">.*?</div>', panel, re.S).group(0)
     assert _text(tile) == f"check {count}"
-    assert f'<a class="val c" href="#logs">{count}</a>' in tile
+    assert f'<label class="val c" for="tab-logs">{count}</label>' in tile
 
 
 def test_numbers_panel_collapses_streams_like_the_report(fixtures_audit):
@@ -480,6 +493,12 @@ def test_text_panels_are_the_report_slices_byte_for_byte(fixtures_audit, tab, ke
     assert f"<pre>{escape(body)}</pre>" in panel
 
 
+def test_a_payee_without_a_name_says_so_on_every_tab(fixtures_audit):
+    a = replace(fixtures_audit, streams={"": D("1")}, payees=(("", D("5"), D("1"), 1),),
+                fixed=(replace(fixtures_audit.fixed[0], payee=""),))
+    assert view.html(a).count("no name") == 5  # Numbers holds three, Fixed and Variable one each
+
+
 def test_html_escapes_payee_names_end_to_end(fixtures_audit):
     evil = "<script>&"
     a = replace(fixtures_audit, streams={evil: D("1")}, payees=((evil, D("5"), D("1"), 1),),
@@ -493,6 +512,6 @@ def test_phone_tabs_are_tappable_and_all_visible_and_log_lines_wrap(fixtures_aud
     without scrolling, and the fixed-width panels wrap in place of cutting lines off."""
     page = view.html(fixtures_audit)
     phone = page[page.index("@media (max-width: 700px)"):page.index("@media print")]
-    assert ".side nav a { flex: 1 0 auto; min-height: 44px;" in phone
+    assert ".side label { flex: 1 0 auto; min-height: 44px;" in phone
     assert "pre { white-space: pre-wrap; overflow-wrap: anywhere; }" in phone
     assert "overflow-x: auto; gap" not in phone  # the tab row no longer scrolls sideways

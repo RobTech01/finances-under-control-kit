@@ -22,6 +22,11 @@ def _ascii(text: str) -> str:
     return unicodedata.normalize("NFKD", text.replace("ß", "ss")).encode("ascii", "ignore").decode()
 
 
+def payee(name: str) -> str:
+    """Return the name to print. Some rows have none, such as interest from Trade Republic."""
+    return _ascii(name) or "no name"
+
+
 def _pct(value: Decimal | None) -> str:
     if value is None:
         return "n/a"
@@ -52,7 +57,7 @@ def issues(audit: Audit) -> int:
 
 def streams(audit: Audit) -> list[tuple[str, Decimal]]:
     """Return the income streams to show. The tail collapses into one "N more" row."""
-    rows = [(_ascii(name)[:NAME_WIDTH], share) for name, share in audit.streams.items()]
+    rows = [(payee(name)[:NAME_WIDTH], share) for name, share in audit.streams.items()]
     rest = rows[STREAMS_SHOWN:]
     more = [(f"{len(rest)} more", sum((share for _, share in rest), Decimal(0)))] if rest else []
     return rows[:STREAMS_SHOWN] + more
@@ -95,6 +100,9 @@ def _coverage(audit: Audit) -> list[str]:
     if audit.paypal_spending and "paypal" not in read:
         lines += ["   No PayPal export was given.",
                   f"      Bank debits to PayPal ({_eur(audit.paypal_spending)}) count as spending."]
+    for before, after, paid in audit.paypal_gaps:
+        lines += [f"   The PayPal files have no rows from {before} to {after}.",
+                  f"      Bank debits to PayPal in that time ({_eur(paid)}) count as spending."]
     for name, paid in audit.unseen:
         lines += [f"   No {name} export was given.",
                   f"      Payments to {name} ({_eur(paid)}) count as spending."]
@@ -114,7 +122,7 @@ def _coverage(audit: Audit) -> list[str]:
 def _fixed(audit: Audit) -> list[str]:
     lines = [f"   {'payee':<28} {'signal':<14} {'per month':>11} {'per year':>12}"]
     for r in audit.fixed:
-        lines.append(f"   {_ascii(r.payee):<28.28} {r.signal:<14} {_eur(-r.monthly_eur):>11} {_eur(-r.annual_eur):>12}")
+        lines.append(f"   {payee(r.payee):<28.28} {r.signal:<14} {_eur(-r.monthly_eur):>11} {_eur(-r.annual_eur):>12}")
         if r.was_eur is not None:
             lines.append(f"     was {_eur(-r.was_eur)} per month")
     if not audit.fixed:
@@ -122,7 +130,7 @@ def _fixed(audit: Audit) -> list[str]:
     if audit.ended:  # They stay out of ratio and margin, so the page must show them.
         lines += ["", "   Ended, not counted in ratio or margin",
                   f"   {'payee':<28} {'signal':<14} {'last paid':<10} {'per month':>13}",
-                  *(f"   {_ascii(r.payee):<28.28} {r.signal:<14} {r.ended!s:<10} {_eur(r.monthly_eur):>13}"
+                  *(f"   {payee(r.payee):<28.28} {r.signal:<14} {r.ended!s:<10} {_eur(r.monthly_eur):>13}"
                     for r in audit.ended)]
         # Both directions, so stopped costs never look like good news alone when pay stopped too.
         for label, sign in (("Stopped costs:", -1), ("Stopped pay:", 1)):
@@ -140,7 +148,7 @@ def _fixed(audit: Audit) -> list[str]:
 
 
 def _payees(audit: Audit) -> list[str]:
-    lines = [f"   {_ascii(name):<30.30} {_eur(eur):>14} {_pct(share):>7} {n:>9}"
+    lines = [f"   {payee(name):<30.30} {_eur(eur):>14} {_pct(share):>7} {n:>9}"
              for name, eur, share, n in audit.payees]
     if not lines:
         return ["   none"]

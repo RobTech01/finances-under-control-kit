@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from fuck import dialects
+from fuck import dialects, report
+from fuck.audit import audit
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -227,6 +228,16 @@ def test_a_spreadsheet_is_one_unknown_file_and_not_a_zip_of_exports(tmp_path, ma
     z = _zip(tmp_path / "statement.xlsx", {marker: "x", "xl/workbook.xml": "<a/>", "xl/styles.xml": "<a/>"})
     assert glue.unpack(str(z)) == {"paths": [str(z)], "skipped": []}
     assert glue.inspect(str(z))["ok"] is False
+
+
+def test_the_sample_shows_a_healthy_report_with_nothing_to_explain():
+    """The sample is the first report a visitor sees, so it shows the tool and not its error handling."""
+    paths = sorted(str(p) for p in (ROOT / "web" / "samples").iterdir())
+    facts = [glue.inspect(p) for p in paths]
+    assert all(f["ok"] and not f["skipped"] and not f["notes"] for f in facts) and glue.check(facts, []) == []
+    a = audit([ROOT / "web" / "samples"])
+    assert report.issues(a) == 0 and a.months > 11.9 and a.rate_band == "solid" and a.fixed_band == "acceptable"
+    assert len(a.ended) == 1 and any(r.was_eur for r in a.fixed) and a.netting.moves and a.payees
 
 
 def test_the_paypal_guide_says_which_language_the_page_reads():

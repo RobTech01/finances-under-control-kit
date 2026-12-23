@@ -83,28 +83,30 @@ const stripRun = (html) => html.replace(/<span class="run">[^<]*<\/span>/, "");
 const open = (page, selector) => page.waitForSelector(`${selector}:not([hidden])`, { timeout: WAIT });
 const button = (page, view, name) => page.locator(`#v-${view}`).getByRole("button", { name });
 
-async function reportFrame(page) {
-  const handle = await page.waitForSelector("#r-frame", { state: "visible" });
-  const frame = await handle.contentFrame();
-  await frame.waitForSelector(".win", { timeout: WAIT });
-  return frame;
-}
+const FIXTURES = path.join(ROOT, "tests", "fixtures");
+const fixture = (name) => path.join(FIXTURES, name);
 
+// The report sits in a shadow root. Playwright selectors look inside it.
+async function reportShown(pg) {
+  await open(pg, "#v-report");
+  await pg.locator("#r-report .win").waitFor({ timeout: WAIT });
+  return pg.locator("#r-report");
+}
+const reportHtml = async (pg) => stripRun(await pg.evaluate(() => document.querySelector("#r-report").shadowRoot.querySelector(".win").outerHTML));
 async function sample(pg) {
   await pg.getByRole("button", { name: "Try sample data" }).click();
-  await open(pg, "#v-files");
+  return reportShown(pg);
 }
-async function runSample(page) {
-  await sample(page);
-  await button(page, "files", "Create report").click();
-  return reportFrame(page);
+async function pick(pg, ...names) {
+  await pg.setInputFiles("#picker", (names.length ? names : fs.readdirSync(FIXTURES)).map(fixture));
+  return reportShown(pg);
 }
 
 // What the browser makes of the HTML: the same parser reads both sides.
-async function serialized(browser, html) {
+async function windowOf(browser, html) {
   const page = await browser.newPage();
   await page.setContent(html);
-  const out = await page.content();
+  const out = await page.evaluate(() => document.querySelector(".win").outerHTML);
   await page.close();
   return stripRun(out);
 }
@@ -136,7 +138,7 @@ const layout = (page) => page.evaluate(() => {
   const note = ".small, .note, .name, .ok, .none, .found, .mask, code";
   for (const e of document.querySelectorAll("body *")) {
     const own = [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
-    if (!own || !visible(e) || e.closest("iframe, progress, noscript, script, style")) continue;
+    if (!own || !visible(e) || e.closest("progress, noscript, script, style")) continue;
     const size = parseFloat(getComputedStyle(e).fontSize);
     if (size < (e.matches(note) ? 12 : 16)) problems.push(`text ${size}px ${e.textContent.trim().slice(0, 24)}`);
   }
@@ -151,28 +153,38 @@ const origin = `http://127.0.0.1:${port}`;
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
 const page = await ctx.newPage();
 const requests = [];
+const downloads = [];
 ctx.on("request", (r) => requests.push(r.url()));
-let firstReport = "";
+page.on("download", (d) => downloads.push(d.url()));
+let firstSample = "";
 
 await check("a. first load: every request goes to the test origin", async () => {
   await page.goto(origin);
-  const frame = await runSample(page);
-  firstReport = await frame.content();
+  await sample(page);
+  firstSample = await reportHtml(page);
   const foreign = requests.filter((u) => !/^(blob:|data:)/.test(u) && new URL(u).origin !== origin);
   console.log("   requests:", [...new Set(requests.map((u) => u.replace(origin, "")))].join(" "));
   assert(foreign.length === 0, `foreign requests: ${foreign.join(" ")}`);
   assert(requests.some((u) => u.endsWith("/py/pyodide.asm.wasm")), "the runtime did not load");
 });
 
-await check("b. report frame equals the command line page (run date line removed)", async () => {
-  assert(stripRun(firstReport) === await serialized(browser, nativeReport()), "report differs from `fuck audit --html`");
+await check("b. the report equals the command line page (run date line removed)", async () => {
+  await pick(page);
+  assert((await reportHtml(page)) === await windowOf(browser, nativeReport()), "report differs from `fuck audit --html`");
 });
 
-await check("b2. the report tabs work in the frame", async () => {
-  const frame = await reportFrame(page);
-  await frame.locator('a[href="#fixed"]').first().click();
-  await frame.waitForSelector("#fixed", { state: "visible", timeout: 5000 });
-  assert(!(await frame.locator("#numbers").isVisible()), "the numbers panel stayed open");
+await check("b2. the report shows on the page: no frame, no blob address, no download, and its tabs work", async () => {
+  const shown = await reportShown(page);
+  assert(page.frames().length === 1 && downloads.length === 0 && !requests.some((u) => u.startsWith("blob:")),
+    `${page.frames().length} frames, downloads: ${downloads}`);
+  await shown.locator(".side").getByText("Fixed", { exact: true }).click();
+  await shown.locator("#fixed").waitFor({ state: "visible", timeout: 5000 });
+  assert(!(await shown.locator("#numbers").isVisible()), "the numbers panel stayed open");
+  await page.keyboard.press("ArrowRight");
+  await shown.locator("#variable").waitFor({ state: "visible", timeout: 5000 });
+  await shown.locator(".side").getByText("Numbers", { exact: true }).click();
+  await shown.locator(".tile.check").click();
+  await shown.locator("#logs").waitFor({ state: "visible", timeout: 5000 });
 });
 
 await check("h. nothing is stored: no localStorage, sessionStorage, IndexedDB or cookie", async () => {
@@ -197,14 +209,17 @@ await check("c. offline: reload and run the sample again, same report", async ()
   await ctx.setOffline(true);
   await page.reload();
   await open(page, "#v-first");
+  const seen = page.evaluate(() => new Promise((done) => {  // The page may show no loading view at all by now.
+    const note = document.querySelector("#w-note");
+    new MutationObserver(() => note.textContent && done(note.textContent)).observe(note, { childList: true });
+    addEventListener("click", () => setTimeout(() => done(""), 3000), { once: true });
+  }));
   await sample(page);
-  assert((await page.locator("#w-note").textContent()) === "", "a later visit shows the note of the first one");
-  await button(page, "files", "Create report").click();
-  const frame = await reportFrame(page);
-  const again = stripRun(await frame.content());
+  const again = await reportHtml(page);
+  assert((await seen) === "", "a later visit shows the note of the first one");
   await ctx.setOffline(false);
   assert((await page.locator("#net-status").textContent()) === "", "a notice shows although the worker works");
-  assert(again === stripRun(firstReport), "the offline report differs");
+  assert(again === firstSample, "the offline report differs");
 });
 await ctx.close();
 
@@ -266,7 +281,7 @@ async function walk(width, scheme) {
   const { pg, c, base, done } = await session({ viewport: { width, height: 760 }, colorScheme: scheme });
   await c.route("**/pyodide.asm.wasm", async (route) => { await new Promise((r) => setTimeout(r, 2500)); await route.continue(); });
   const found = {};
-  const shot = (name) => SHOTS && width === 390 ? pg.screenshot({ path: path.join(SHOTS, `${name}-${scheme}.png`), fullPage: name !== "report" }) : null;
+  const shot = (name) => SHOTS && width === 390 ? pg.screenshot({ path: path.join(SHOTS, `${name}-${scheme}.png`), fullPage: true }) : null;
   const here = async (state) => { found[state] = await layout(pg); await shot(state); };
   await here("first");
   await pg.getByRole("button", { name: "How do I get my exports?" }).click();
@@ -280,16 +295,16 @@ async function walk(width, scheme) {
   assert((await pg.locator("#t-working").textContent()) === "Loading the report engine", "no loading label");
   assert((await pg.locator("#w-note").textContent()).startsWith("The first visit takes longer."), "no note on the first load");
   await here("working");
-  await open(pg, "#v-files");
+  await reportShown(pg);
+  await here("sample");
+  await pick(pg);
+  await here("report");
+  await button(pg, "report", "Your files (7)").click();
   await here("files");
   await button(pg, "files", "How do I get my exports?").click();
   await open(pg, "#v-guide");
   await pg.locator("#g-cards .tap").nth(0).click();
   await here("guide-with-files");
-  await button(pg, "guide", "Review your files").click();
-  await button(pg, "files", "Create report").click();
-  await reportFrame(pg);
-  await here("report");
   await pg.goto(`${base}/impressum.html`);
   await here("legal");
   await done();
@@ -334,14 +349,14 @@ await check("f. an unrecognised file shows its message and a masked format repor
 await check("i. the install hint shows once on iOS after a report and one dismissal ends it", async () => {
   const { pg, done } = await session({ hasTouch: true, isMobile: true,
     userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1" });
-  await runSample(pg);
+  await sample(pg);
   const hint = pg.locator("#r-install");
   await hint.waitFor({ state: "visible" });
   assert((await hint.textContent()).includes("To keep this page: tap Share, then Add to Home Screen."), "hint text");
   await hint.getByRole("button", { name: "Dismiss" }).click();
   assert(!(await hint.isVisible()), "the hint stayed");
   await button(pg, "report", "New report").click();
-  await runSample(pg);
+  await sample(pg);
   assert(!(await hint.isVisible()), "the hint came back");
   await done();
 });
@@ -350,16 +365,17 @@ await check("j. Share as text falls back to the clipboard", async () => {
   const { pg, c, base, done } = await session();
   await c.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
   await pg.evaluate(() => { Object.defineProperty(navigator, "share", { value: undefined }); });
-  await runSample(pg);
+  await pick(pg);
   await button(pg, "report", "Share as text").click();
   await pg.waitForFunction(() => document.querySelector("#r-status").textContent.startsWith("Copied"));
   assert((await pg.evaluate(() => navigator.clipboard.readText())).includes("audit one-pager"), "the clipboard lacks the report text");
   await done();
 });
 
-await check("k. sample data ticks only its own banks and cards use short names", async () => {
+await check("k. picked files tick only their own banks and cards use short names", async () => {
   const t = await session();
-  await sample(t.pg);
+  await pick(t.pg);
+  await button(t.pg, "report", "Your files (7)").click();
   await button(t.pg, "files", "How do I get my exports?").click();
   await open(t.pg, "#v-guide");
   const ticks = await t.pg.locator("#g-ticks input").evaluateAll((boxes) => boxes.map((b) => `${b.id}:${b.checked}`));
@@ -375,7 +391,7 @@ await check("l. a failed worker install shows the notice and the page works onli
   const t = await session({ sw: true });
   t.server.failPath = "/icon-512.png";
   assert((await t.pg.locator("#net-status").textContent()) === "", "a notice showed too early");
-  await runSample(t.pg);
+  await sample(t.pg);
   await t.pg.waitForFunction(() => document.querySelector("#net-status").textContent.length > 0, null, { timeout: 30000 });
   assert((await t.pg.locator("#net-status").textContent()) === "This page needs a network connection. Offline use is not ready.", "wrong notice");
   await t.done();
@@ -407,7 +423,7 @@ await check("n. a tab on build 1 never mixes builds after build 2 is deployed (w
   await tab.goto(base);
   await tab.waitForFunction(() => navigator.serviceWorker.controller);
   let navigations = 0;
-  tab.on("framenavigated", () => { navigations += 1; });
+  tab.on("domcontentloaded", () => { navigations += 1; });
   await stop(a.server);
   const b = await serve(distB, a.port);
   const other = await c.newPage();
@@ -441,7 +457,7 @@ await check("y. a page with a bundle of another build reloads once, then says so
   fs.copyFileSync(path.join(distA, "app.zip"), path.join(mixed, "app.zip"));
   const t = await session({ dist: mixed });
   let navigations = 0;
-  t.pg.on("framenavigated", (f) => { if (f === t.pg.mainFrame()) navigations += 1; });
+  t.pg.on("domcontentloaded", () => { navigations += 1; });
   const again = t.pg.getByRole("button", { name: "Try sample data" });
   await again.click();
   await t.pg.waitForURL(/\?b=bbbbbbb$/, { timeout: 60000 });
@@ -510,23 +526,127 @@ z.close()
   await t.done();
 });
 
-await check("r. the report frame has the height of its content on the Numbers and Logs tabs", async () => {
+await check("r. on a phone the tabs stay in reach on a long tab, and a new tab starts at its top", async () => {
   const t = await session();
-  const frame = await runSample(t.pg);
-  const inner = () => t.pg.evaluate(() => {
-    const d = document.querySelector("#r-frame").contentDocument.documentElement;
-    return d.scrollHeight - d.clientHeight;
-  });
-  await t.pg.waitForTimeout(400);
-  assert((await inner()) <= 1, `inner scroll on Numbers: ${await inner()}`);
-  const numbers = await t.pg.locator("#r-frame").boundingBox();
-  await frame.locator('a[href="#logs"]').first().click();
-  await frame.waitForSelector("#logs", { state: "visible" });
-  await t.pg.waitForTimeout(400);
-  assert((await inner()) <= 1, `inner scroll on Logs: ${await inner()}`);
-  const logs = await t.pg.locator("#r-frame").boundingBox();
-  assert(numbers.height !== logs.height, "the frame did not follow the tab");
-  assert(await t.pg.evaluate(() => document.documentElement.scrollHeight > innerHeight), "the page does not scroll");
+  const shown = await pick(t.pg);
+  await shown.locator(".side").getByText("Logs", { exact: true }).click();
+  await shown.locator("#logs").waitFor({ state: "visible" });
+  await t.pg.evaluate(() => window.scrollTo(0, 700));
+  const side = await shown.locator(".side").boundingBox();
+  assert(Math.abs(side.y) < 1, `the tabs sit at ${side.y}px`);
+  await shown.locator(".side").getByText("Fixed", { exact: true }).click();
+  const top = (await shown.boundingBox()).y;
+  assert(top > -1, `the new tab starts at ${top}px`);
+  await t.done();
+});
+
+await check("aa. Back goes to the view before, and a changed file set gets a new report", async () => {
+  const t = await session();
+  await sample(t.pg);
+  await t.pg.goBack();
+  await open(t.pg, "#v-first");
+  await t.pg.goForward();
+  await reportShown(t.pg);
+  await pick(t.pg, "paypal_activity.csv", "tr_transaktionsexport.csv");
+  assert(!(await t.pg.getByText("This is sample data.").isVisible()), "the sample banner stayed");
+  const both = await reportHtml(t.pg);
+  assert(both.includes("2 files "), "the sample files stayed in the report");
+  await button(t.pg, "report", "Your files (2)").click();
+  await t.pg.locator("#f-rows .rm").first().click();
+  await t.pg.goBack();
+  await reportShown(t.pg);
+  assert((await reportHtml(t.pg)).includes("1 file "), "Back shows the old report");
+  await button(t.pg, "report", "New report").click();
+  await t.pg.goBack();
+  await open(t.pg, "#v-first");
+  await t.done();
+});
+
+await check("bb. one unreadable file does not block the others, and the report names it", async () => {
+  const bad = path.join(tmp, "notes.csv");
+  fs.writeFileSync(bad, "Foo,Bar\n1,2\n");
+  const t = await session();
+  await t.pg.setInputFiles("#picker", [bad, fixture("paypal_activity.csv")]);
+  await open(t.pg, "#v-files");
+  await button(t.pg, "files", "Create report without 1 file").click();
+  await reportShown(t.pg);
+  assert((await t.pg.locator("#r-warn").textContent()).includes("notes.csv is not in this report."), "the report does not name the file");
+  await t.done();
+});
+
+await check("cc. a file dropped on the page makes a report", async () => {
+  const t = await session();
+  const data = await t.pg.evaluateHandle((text) => {
+    const d = new DataTransfer();
+    d.items.add(new File([text], "paypal.csv"));
+    return d;
+  }, fs.readFileSync(fixture("paypal_activity.csv"), "utf8"));
+  await t.pg.dispatchEvent("main", "drop", { dataTransfer: data });
+  await reportShown(t.pg);
+  assert((await reportHtml(t.pg)).includes("1 file "), "no report of the dropped file");
+  await t.done();
+});
+
+await check("ee. a file dropped while the sample loads waits its turn and replaces the sample", async () => {
+  const t = await session();
+  await t.pg.getByRole("button", { name: "Try sample data" }).click();
+  await open(t.pg, "#v-working");
+  await t.pg.evaluate((text) => {
+    const d = new DataTransfer();
+    d.items.add(new File([text], "paypal.csv"));
+    document.dispatchEvent(new DragEvent("drop", { dataTransfer: d, cancelable: true }));
+  }, fs.readFileSync(fixture("paypal_activity.csv"), "utf8"));
+  await button(t.pg, "report", "Your files (1)").waitFor({ timeout: WAIT });
+  assert((await reportHtml(t.pg)).includes("1 file "), "the sample is still in the report");
+  await t.done();
+});
+
+await check("ff. the ticks of the guide warn about own files only, and a removed file keeps the tick", async () => {
+  const t = await session();
+  const tick = async (name) => {
+    await t.pg.getByRole("button", { name: "How do I get my exports?" }).click();
+    await t.pg.getByLabel(name, { exact: true }).check();
+  };
+  await tick("PayPal");
+  await button(t.pg, "guide", "Back").click();
+  await sample(t.pg);
+  await t.pg.goBack();
+  await tick("N26");
+  await button(t.pg, "guide", "Back").click();
+  await sample(t.pg);
+  assert((await t.pg.locator("#r-warn").textContent()) === "", "the sample shows a warning about own banks");
+  await pick(t.pg, "paypal_activity.csv", "tr_transaktionsexport.csv");
+  await button(t.pg, "report", "Your files (2)").click();
+  for (let n = 0; n < 2; n++) await t.pg.locator("#f-rows .rm").first().click();
+  await t.pg.locator("#v-files").getByRole("button", { name: "How do I get my exports?" }).click();
+  const ticks = await t.pg.locator("#g-ticks input:checked").evaluateAll((boxes) => boxes.map((b) => b.id).join());
+  assert(ticks === "tick-paypal,tick-n26", `ticks after Remove: ${ticks}`);
+  await t.done();
+});
+
+await check("gg. Back leaves the file list when the changed files make no report", async () => {
+  const empty = path.join(tmp, "header-only.csv");
+  fs.writeFileSync(empty, fs.readFileSync(fixture("revolut_eur.csv"), "utf8").split("\n")[0] + "\n");
+  const t = await session();
+  await t.pg.setInputFiles("#picker", [fixture("paypal_activity.csv"), empty]);
+  await reportShown(t.pg);
+  await button(t.pg, "report", "Your files (2)").click();
+  await t.pg.getByRole("button", { name: "Remove paypal_activity.csv" }).click();
+  await t.pg.goBack();
+  await t.pg.locator("#fail").getByText("No transactions found").waitFor();
+  await t.pg.goBack();
+  await open(t.pg, "#v-first");
+  await t.done();
+});
+
+await check("dd. the engine starts to load while the person picks files", async () => {
+  const t = await session();
+  const loads = t.pg.waitForRequest((r) => r.url().endsWith("/py/pyodide.asm.wasm"), { timeout: 20000 });
+  const chooser = t.pg.waitForEvent("filechooser");
+  await t.pg.getByRole("button", { name: "Choose files" }).click();
+  await chooser;
+  await loads;
+  assert(await t.pg.locator("#v-first").isVisible(), "the page left the first view before a file was picked");
   await t.done();
 });
 
@@ -541,9 +661,8 @@ await check("s. the footer holds a mail link with the contact address, the build
 
 await check("t. Remove moves focus to the next row, then to the heading", async () => {
   const t = await session();
-  const f = (n) => path.join(ROOT, "tests", "fixtures", n);
-  await t.pg.setInputFiles("#picker", [f("paypal_activity.csv"), f("tr_transaktionsexport.csv")]);
-  await open(t.pg, "#v-files");
+  await pick(t.pg, "paypal_activity.csv", "tr_transaktionsexport.csv");
+  await button(t.pg, "report", "Your files (2)").click();
   await t.pg.locator("#f-rows .rm").first().click();
   assert((await t.pg.evaluate(() => document.activeElement.closest("li").textContent)).includes("Trade Republic"), "focus is not on the next row");
   await t.pg.locator("#f-rows .rm").first().click();
@@ -553,7 +672,7 @@ await check("t. Remove moves focus to the next row, then to the heading", async 
 
 await check("u. New report drops the picked files from the in-memory file system", async () => {
   const t = await session({ hook: true });
-  await runSample(t.pg);
+  await pick(t.pg);
   const list = () => t.pg.evaluate(() => window.__py.FS.readdir("/in").filter((n) => n !== "." && n !== ".."));
   assert((await list()).length > 0, "no file was in memory before");
   await button(t.pg, "report", "New report").click();
@@ -588,7 +707,8 @@ await check("w. the German pages say Zurück zur Seite and make no claim for the
 
 await check("x. the File added text reaches 4.5:1 in light and dark", async () => {
   const t = await session();
-  await sample(t.pg);
+  await pick(t.pg);
+  await button(t.pg, "report", "Your files (7)").click();
   await button(t.pg, "files", "How do I get my exports?").click();
   await open(t.pg, "#v-guide");
   const lum = (rgb) => {

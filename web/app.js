@@ -20,16 +20,17 @@
 
   const state = {
     view: "first",
-    back: "first",
     ticked: new Set(),
+    implied: new Set(),  // The ticks that came from a file and not from the person.
     open: new Set(),
     entries: [],
     seq: 0,
     sources: [],
     engine: null,
     enginePromise: null,
-    reportText: "",
-    reportUrl: null,
+    percent: 0,  // How much of the runtime has loaded.
+    sample: false,  // The entries are the sample files.
+    reportText: "",  // Empty when no report fits the entries.
     hintDismissed: false,
   };
 
@@ -37,8 +38,10 @@
   const paint = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
 
   // ---- views ----
-  function show(view, focus = true) {
+  // Each view is a step in the browser history. So Back goes to the view before and does not leave the page.
+  function show(view, { focus = true, step = true } = {}) {
     state.view = view;
+    if (step && view !== "working" && view !== history.state?.view) history.pushState({ view }, "");
     $("#fail").replaceChildren();
     for (const section of document.querySelectorAll("[data-view]")) section.hidden = section.dataset.view !== view;
     render();
@@ -46,6 +49,13 @@
     const heading = $(`#v-${view} h1`);
     if (focus && heading) heading.focus({ preventScroll: true });
   }
+
+  window.addEventListener("popstate", (event) => {
+    const view = event.state?.view ?? "first";
+    if (view === "report" && !state.reportText && good().length) return createReport({ step: false });  // The files changed.
+    const empty = view === "report" ? !state.reportText : view === "files" && !state.entries.length;
+    show(empty ? "first" : view, { step: false });
+  });
 
   function working(title, note, percent) {
     $("#t-working").textContent = title;
@@ -87,14 +97,14 @@
     return () => { window.fetch = real; };
   }
 
+  // With a worker in control the runtime comes from the cache, so it needs no progress bar and costs no data.
+  const cached = () => !RUNTIME_BYTES || Boolean(navigator.serviceWorker && navigator.serviceWorker.controller);
+
   async function startEngine() {
-    // The progress bar is for the first load. With a worker in control the files come from the cache.
-    const counted = RUNTIME_BYTES && !(navigator.serviceWorker && navigator.serviceWorker.controller);
-    working("Loading the report engine", counted ? "The first visit takes longer. After that the page works offline." : "",
-      counted ? 0 : undefined);
-    const stop = counted ? countRuntimeBytes((got) => {
-      if (state.view === "working") $("#w-bar").value = Math.min(99, Math.round((got / RUNTIME_BYTES) * 100));
-    }) : () => {};
+    const stop = cached() ? () => {} : countRuntimeBytes((got) => {
+      state.percent = Math.min(99, Math.round((got / RUNTIME_BYTES) * 100));
+      if (state.view === "working") $("#w-bar").value = state.percent;
+    });
     let py;
     try {
       await loadScript("py/pyodide.js");
@@ -142,6 +152,17 @@
     return state.enginePromise;
   }
 
+  // Load the engine while the person still picks files. A failure shows once the page needs the engine.
+  const warm = () => { engine().catch(() => {}); };
+
+  async function readyEngine() {
+    if (!state.engine) {
+      if (cached()) working("Loading the report engine", "");
+      else working("Loading the report engine", "The first visit takes longer. After that the page works offline.", state.percent);
+    }
+    return engine();
+  }
+
   // The worker caches the page files so that the page works with no network.
   // If the worker cannot install, the page says so and stays usable online.
   function registerWorker() {
@@ -168,17 +189,29 @@
     return { path: null, name, info: { ok: false, message, report: "" } };
   }
 
-  async function addFiles(files) {
+  // One job at a time. So files that arrive during a load wait for their turn.
+  let turn = Promise.resolve();
+  const inTurn = (job) => (...args) => {
+    turn = turn.catch(() => {}).then(() => job(...args));
+    return turn;
+  };
+  const addFiles = inTurn(readFiles);
+
+  // Files that all read well go straight to the report. The guide waits, because it collects one file per bank.
+  async function readFiles(files, sample = false) {
     if (!files.length) return;
-    const previous = state.view;
+    const from = state.view;
     let eng;
     try {
-      eng = await engine();
+      eng = await readyEngine();
     } catch (error) {
-      show(previous === "working" ? "first" : previous);
+      show(from === "working" ? "first" : from);
       if (!error.stale) showFail("The report engine did not load. Check your network, then try again.");
       return;
     }
+    if (state.sample || sample) clear();
+    state.sample = sample;
+    state.reportText = "";
     for (const file of files) {
       // One unexpected error stops only its own file. The row never shows the error text, which can quote file values.
       try {
@@ -202,17 +235,20 @@
         state.entries.push(failed(file.name, `${file.name} cannot be read.`));
       }
     }
-    show(previous === "first" || previous === "working" ? "files" : previous);
+    for (const { info: { key } } of sample ? [] : good()) {
+      if (!state.ticked.has(key)) state.implied.add(key);
+      state.ticked.add(key);
+    }
+    if (good().length < state.entries.length) show("files");
+    else if (from === "guide") show("guide");
+    else await createReport();
   }
 
   async function loadSamples() {
     try {
-      const eng = await engine();
+      const eng = await readyEngine();
       const samples = eng.py.FS.readdir("/app/samples").filter((name) => !name.startsWith("."));
-      const files = samples.map((name) => new File([eng.py.FS.readFile(`/app/samples/${name}`)], name));
-      await addFiles(files);
-      state.ticked = new Set(good().map((e) => e.info.key));
-      render();
+      await readFiles(samples.map((name) => new File([eng.py.FS.readFile(`/app/samples/${name}`)], name)), true);
     } catch (error) {
       show("first");
       if (!error.stale) showFail("The sample files did not load. Check your network, then try again.");
@@ -222,6 +258,9 @@
   function removeEntry(entry) {
     const index = state.entries.indexOf(entry);
     state.entries = state.entries.filter((e) => e !== entry);
+    state.reportText = "";
+    const { key } = entry.info;
+    if (!good().some((e) => e.info.key === key) && state.implied.delete(key)) state.ticked.delete(key);
     try { if (entry.path) state.engine.py.FS.unlink(entry.path); } catch (error) { /* the file is gone already */ }
     render();
     // Keep the keyboard place: the next row, else the one before, else the heading.
@@ -234,7 +273,7 @@
 
   function warnings() {
     if (!state.engine || !state.entries.length) return [];
-    return state.engine.call("check", state.entries.map((e) => e.info), [...state.ticked]);
+    return state.engine.call("check", state.entries.map((e) => e.info), state.sample ? [] : [...state.ticked]);
   }
 
   // ---- links to report a problem ----
@@ -307,7 +346,7 @@
       body.append(el("ol", {}, ...source.steps.map((step) => el("li", { text: step }))));
       for (const trap of source.traps) body.append(el("p", { class: "trap", text: trap }));
       if (!source.confirmed) body.append(el("p", { class: "note", text: "These steps are not yet confirmed on a phone." }));
-      body.append(el("button", { class: "btn", type: "button", text: "Add this file", onclick: () => $("#picker").click() }));
+      body.append(el("button", { class: "btn", type: "button", text: "Add this file", onclick: actions.pick }));
     }
     card.append(body);
     return card;
@@ -318,12 +357,22 @@
   }
 
   function render() {
-    const ready = state.entries.length > 0 && state.entries.every((e) => e.info.ok);
+    const bad = state.entries.filter((e) => !e.info.ok);
+    for (const button of [$("#g-create"), $("#f-create")]) {
+      button.disabled = !good().length;
+      button.textContent = bad.length && good().length ? `Create report without ${plural(bad.length, "file")}` : "Create report";
+    }
+    for (const button of [$("#n-files"), $("#g-review"), $("#r-files")]) {
+      button.hidden = !state.entries.length || state.sample;
+      button.textContent = `Your files (${state.entries.length})`;
+    }
+    $("#n-sample").hidden = !$("#n-files").hidden;  // The sample would replace the files.
     if (state.view === "guide") {
       $("#g-ticks").replaceChildren(...state.sources.map((s) => {
         const box = el("input", { type: "checkbox", id: `tick-${s.key}`,
           onchange: (event) => {
             event.target.checked ? state.ticked.add(s.key) : state.ticked.delete(s.key);
+            state.implied.delete(s.key);
             render();
           } });
         box.checked = state.ticked.has(s.key);
@@ -333,16 +382,15 @@
       $("#g-cards").replaceChildren(...(shown.length ? shown.map(sourceCard)
         : [el("p", { class: "p", text: "Tick a bank to see its steps." })]));
       fillList($("#g-warn"), warnings());
-      $("#g-create").disabled = !ready;
-      $("#g-review").hidden = state.entries.length === 0;
-      $("#g-review").textContent = `Review your files (${state.entries.length})`;
     }
     if (state.view === "files") {
       $("#f-rows").replaceChildren(...state.entries.map(fileRow));
       fillList($("#f-warn"), warnings());
-      $("#f-create").disabled = !ready;
     }
     if (state.view === "report") {
+      fillList($("#r-warn"), [...bad.map((e) => `${e.name} is not in this report.`), ...warnings()]);
+      $("#r-sample").hidden = !state.sample;
+      $("#r-own").hidden = state.sample;
       const iOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
       const browser = matchMedia("(display-mode: browser)").matches;
       $("#r-install").hidden = state.hintDismissed || !iOS || !browser;
@@ -354,7 +402,7 @@
   }
 
   // ---- the run ----
-  async function createReport() {
+  async function createReport({ step = true } = {}) {
     const chosen = good();
     working(`Reading ${plural(chosen.length, "file")}`, "");
     await paint();
@@ -365,40 +413,39 @@
       out = { ok: false, message: "The report engine stopped.", files: [] };
     }
     if (!out.ok) {
-      show("files");
+      show("files", { step });
       showFail(out.message, ...out.files.map((text) => el("pre", { class: "mask", text })), reportLinks());
       return;
     }
     state.reportText = out.text;
-    if (state.reportUrl) URL.revokeObjectURL(state.reportUrl);
-    state.reportUrl = URL.createObjectURL(new Blob([out.html], { type: "text/html" }));
-    $("#r-frame").src = state.reportUrl;
+    // The package escapes every value in this markup, and the CSP of the page runs no script from it.
+    const page = new DOMParser().parseFromString(out.html, "text/html");
+    report.replaceChildren(page.querySelector("style"), page.querySelector(".win"));
     $("#r-status").textContent = "";
     $("#r-text").hidden = true;
     show("report");
   }
 
-  // The frame takes the height of its report, so the page scrolls and not the frame.
-  const frame = $("#r-frame");
-  const fit = () => {
-    const doc = frame.contentDocument;
-    if (doc && doc.body) frame.style.height = `${Math.max(320, Math.ceil(doc.body.getBoundingClientRect().height))}px`;
-  };
-  frame.addEventListener("load", () => {
-    fit();
-    frame.contentWindow.addEventListener("hashchange", fit);  // a tab change inside the report
-    frame.contentWindow.addEventListener("resize", fit);
+  // The report is part of this page, with no frame and no file of its own that a browser could download instead.
+  // The shadow root keeps its styles and ids apart from those of the page.
+  const report = $("#r-report").attachShadow({ mode: "open" });
+  report.addEventListener("change", () => {  // A new tab starts at its top.
+    if ($("#r-report").getBoundingClientRect().top < 0) $("#r-report").scrollIntoView();
   });
 
-  function newReport() {
-    if (state.reportUrl) URL.revokeObjectURL(state.reportUrl);
-    state.reportUrl = null;
+  // Drop the report, every picked file and every unpacked ZIP member from memory.
+  function clear() {
     state.reportText = "";
-    frame.removeAttribute("src");
-    // Drop every picked file and every unpacked ZIP member from the in-memory file system.
-    state.engine.py.runPython("import os, shutil\nshutil.rmtree('/in', ignore_errors=True)\nos.makedirs('/in')");
+    report.replaceChildren();
     state.entries = [];
+    state.sample = false;
+    state.engine.py.runPython("import os, shutil\nshutil.rmtree('/in', ignore_errors=True)\nos.makedirs('/in')");
+  }
+
+  function newReport() {
+    clear();
     state.ticked = new Set();
+    state.implied = new Set();
     show("first");
   }
 
@@ -423,12 +470,16 @@
 
   // ---- events ----
   const actions = {
-    pick: () => $("#picker").click(),
-    guide: () => { state.back = state.view; show("guide"); },
-    back: () => show(state.back),
+    pick: () => { $("#picker").click(); warm(); },
+    guide: () => {
+      if (state.sample) clear();
+      warm();
+      show("guide");
+    },
+    back: () => history.back(),
     files: () => show("files"),
-    sample: loadSamples,
-    create: createReport,
+    sample: inTurn(loadSamples),
+    create: inTurn(createReport),
     new: newReport,
     share: shareText,
     dismiss: () => { state.hintDismissed = true; render(); },
@@ -444,13 +495,22 @@
     addFiles(files).finally(() => { event.target.value = ""; });
   });
 
+  // A computer can drop files anywhere. Without this the browser would open the file and leave the page.
+  document.addEventListener("dragover", (event) => event.preventDefault());
+  document.addEventListener("drop", (event) => {
+    event.preventDefault();
+    addFiles(Array.from(event.dataTransfer.files));
+  });
+
   async function start() {
     try {
       state.sources = await (await fetch("sources.json")).json();
     } catch (error) {
       state.sources = [];
     }
-    show("first", false);
+    history.replaceState({ view: "first" }, "");
+    show("first", { focus: false });
+    if (cached()) warm();
   }
   start();
 })();

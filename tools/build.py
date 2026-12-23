@@ -3,7 +3,7 @@
 usage: python3 tools/build.py [--out DIR] [--runtime DIR] [--commit ID]
 
 dist/ holds the page (web/), the icons and the licence texts.
-It also holds app.zip with the fuck package, the glue and the sample files.
+It also holds app.zip with the fuck package, the glue and the invented sample exports.
 The Pyodide runtime sits in py/. The page serves every file from its own origin.
 
 The runtime comes from one pinned npm tarball. The build checks its
@@ -112,9 +112,8 @@ def app_zip(commit: str) -> bytes:
         members[f.relative_to(ROOT).as_posix()] = f.read_bytes()
     members["BUILD"] = commit.encode()
     members["glue.py"] = (ROOT / "web" / "glue.py").read_bytes()
-    for f in sorted((ROOT / "tests" / "fixtures").iterdir()):
-        if f.is_file():
-            members[f"samples/{f.name}"] = f.read_bytes()
+    for f in sorted((ROOT / "web" / "samples").iterdir()):
+        members[f"samples/{f.name}"] = f.read_bytes()
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         for name, data in members.items():

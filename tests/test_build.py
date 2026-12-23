@@ -84,10 +84,10 @@ def test_the_app_bundle_holds_the_package_the_glue_and_the_samples(dist):
     with zipfile.ZipFile(dist / "app.zip") as zf:
         names = set(zf.namelist())
     assert zipfile.ZipFile(dist / "app.zip").read("BUILD") == b"abc1234"
-    assert {"glue.py", "fuck/__main__.py", "fuck/dialects/paypal.py", "samples/paypal_activity.csv"} <= names
+    assert {"glue.py", "fuck/__main__.py", "fuck/dialects/paypal.py", "samples/paypal.csv"} <= names
     assert not any("__pycache__" in n or n.endswith(".pyc") for n in names)
     assert {n for n in names if n.startswith("samples/")} == {
-        f"samples/{f.name}" for f in (ROOT / "tests" / "fixtures").iterdir()}
+        f"samples/{f.name}" for f in (ROOT / "web" / "samples").iterdir()}
 
 
 def test_the_bundle_is_the_same_on_every_build(tmp_path, dist, monkeypatch):

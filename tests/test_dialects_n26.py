@@ -194,3 +194,18 @@ def test_english_v2_with_an_account_name_has_no_such_note(tmp_path):
 def test_a_lower_case_iban_still_counts(tmp_path):
     (tx,) = n26.parse(_write(tmp_path, DE, _de(iban=IBAN.lower()))).transactions
     assert tx.counterparty_iban == IBAN
+
+
+def test_identical_rows_of_two_named_accounts_both_count(tmp_path):
+    files = [_write(tmp_path, EN2, _en2(account=name), name=f"{name}.csv") for name in ("Main", "Joint")]
+    a = audit(files)
+    assert (a.rows, a.duplicates, a.overlaps) == (2, 0, ())
+
+
+def test_a_file_that_names_no_account_is_flagged_beside_one_that_does(tmp_path):
+    """Both may hold the same account, and then their rows count twice."""
+    old = _write(tmp_path, DE, _de(), _de("2026-03-01"), name="old.csv")
+    new = _write(tmp_path, EN2, _en2("2026-02-20"), _en2("2026-04-01"), name="new.csv")
+    assert audit([old, new]).overlaps == (("old.csv", "new.csv", date(2026, 2, 20), date(2026, 3, 1)),)
+    later = _write(tmp_path, EN2, _en2("2026-03-02"), name="later.csv")
+    assert audit([old, later]).overlaps == ()

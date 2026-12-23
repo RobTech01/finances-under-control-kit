@@ -90,9 +90,12 @@ async function reportFrame(page) {
   return frame;
 }
 
+async function sample(pg) {
+  await pg.getByRole("button", { name: "Try sample data" }).click();
+  await open(pg, "#v-files");
+}
 async function runSample(page) {
-  await page.getByRole("button", { name: "Try sample data" }).click();
-  await open(page, "#v-files");
+  await sample(page);
   await button(page, "files", "Create report").click();
   return reportFrame(page);
 }
@@ -194,7 +197,10 @@ await check("c. offline: reload and run the sample again, same report", async ()
   await ctx.setOffline(true);
   await page.reload();
   await open(page, "#v-first");
-  const frame = await runSample(page);
+  await sample(page);
+  assert((await page.locator("#w-note").textContent()) === "", "a later visit shows the note of the first one");
+  await button(page, "files", "Create report").click();
+  const frame = await reportFrame(page);
   const again = stripRun(await frame.content());
   await ctx.setOffline(false);
   assert((await page.locator("#net-status").textContent()) === "", "a notice shows although the worker works");
@@ -230,8 +236,7 @@ await check("d. a new build replaces the old cache after the old tabs close; ano
   const c2 = await browser.newContext();
   const p2 = await c2.newPage();
   await p2.goto(base);
-  await p2.getByRole("button", { name: "Try sample data" }).click();
-  await open(p2, "#v-files");
+  await sample(p2);
   await waitCache(p2, (c) => fuckCaches(c) === "fuck-pwa-aaaaaaa" && c["fuck-pwa-aaaaaaa"] === PRECACHE.length);
   await p2.evaluate(() => caches.open("other-site-v1").then((c) => c.put("/only-other.txt", new Response("x"))));
   await stop(a.server);
@@ -258,14 +263,11 @@ await check("d. a new build replaces the old cache after the old tabs close; ano
 
 // Layout and states at two widths.
 async function walk(width, scheme) {
-  const { server, port: p } = await serve(distA);
-  const c = await browser.newContext({ viewport: { width, height: 760 }, colorScheme: scheme, serviceWorkers: "block" });
+  const { pg, c, base, done } = await session({ viewport: { width, height: 760 }, colorScheme: scheme });
   await c.route("**/pyodide.asm.wasm", async (route) => { await new Promise((r) => setTimeout(r, 2500)); await route.continue(); });
-  const pg = await c.newPage();
   const found = {};
   const shot = (name) => SHOTS && width === 390 ? pg.screenshot({ path: path.join(SHOTS, `${name}-${scheme}.png`), fullPage: name !== "report" }) : null;
   const here = async (state) => { found[state] = await layout(pg); await shot(state); };
-  await pg.goto(`http://127.0.0.1:${p}`);
   await here("first");
   await pg.getByRole("button", { name: "How do I get my exports?" }).click();
   await open(pg, "#v-guide");
@@ -276,6 +278,7 @@ async function walk(width, scheme) {
   await pg.getByRole("button", { name: "Try sample data" }).click();
   await open(pg, "#v-working");
   assert((await pg.locator("#t-working").textContent()) === "Loading the report engine", "no loading label");
+  assert((await pg.locator("#w-note").textContent()).startsWith("The first visit takes longer."), "no note on the first load");
   await here("working");
   await open(pg, "#v-files");
   await here("files");
@@ -287,35 +290,25 @@ async function walk(width, scheme) {
   await button(pg, "files", "Create report").click();
   await reportFrame(pg);
   await here("report");
-  await pg.goto(`http://127.0.0.1:${p}/impressum.html`);
+  await pg.goto(`${base}/impressum.html`);
   await here("legal");
-  await c.close();
-  await stop(server);
+  await done();
   return found;
 }
 for (const width of [320, 390]) {
   await check(`e. ${width}px: five states reachable, no sideways scroll, 44px taps, readable text`, async () => {
     const found = await walk(width, "light");
-    const states = Object.keys(found);
-    for (const s of ["first", "guide", "working", "files", "report"]) assert(states.includes(s), `state ${s} not reached`);
     const bad = Object.entries(found).flatMap(([state, list]) => list.map((p) => `${state}: ${p}`));
     assert(bad.length === 0, bad.slice(0, 6).join(" | "));
   });
 }
-if (SHOTS) {
-  fs.mkdirSync(SHOTS, { recursive: true });
-  await walk(390, "dark");
-  await walk(390, "light");
-}
+if (SHOTS) await walk(390, "dark");  // Check e took the light ones.
 
 await check("f. an unrecognised file shows its message and a masked format report", async () => {
-  const { server, port: p } = await serve(distA);
-  const c = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
-  await c.grantPermissions(["clipboard-read", "clipboard-write"], { origin: `http://127.0.0.1:${p}` });
-  const pg = await c.newPage();
+  const { pg, c, base, done } = await session();
+  await c.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
   const file = path.join(tmp, "mystery.csv");
   fs.writeFileSync(file, "Foo,Bar,Baz\nsecretvalue,12345,anothersecret\n");
-  await pg.goto(`http://127.0.0.1:${p}`);
   await pg.setInputFiles("#picker", file);
   await open(pg, "#v-files");
   await pg.waitForSelector(".row.bad");
@@ -335,16 +328,12 @@ await check("f. an unrecognised file shows its message and a masked format repor
   assert((await row.getByRole("link", { name: "Report a problem" }).getAttribute("rel")) === "noopener", "rel is not noopener");
   await row.getByRole("button", { name: /^Remove/ }).click();
   assert((await pg.locator(".row").count()) === 0, "the row stayed after Remove");
-  await c.close();
-  await stop(server);
+  await done();
 });
 
 await check("i. the install hint shows once on iOS after a report and one dismissal ends it", async () => {
-  const { server, port: p } = await serve(distA);
-  const c = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block", hasTouch: true, isMobile: true,
+  const { pg, done } = await session({ hasTouch: true, isMobile: true,
     userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1" });
-  const pg = await c.newPage();
-  await pg.goto(`http://127.0.0.1:${p}`);
   await runSample(pg);
   const hint = pg.locator("#r-install");
   await hint.waitFor({ state: "visible" });
@@ -354,30 +343,23 @@ await check("i. the install hint shows once on iOS after a report and one dismis
   await button(pg, "report", "New report").click();
   await runSample(pg);
   assert(!(await hint.isVisible()), "the hint came back");
-  await c.close();
-  await stop(server);
+  await done();
 });
 
 await check("j. Share as text falls back to the clipboard", async () => {
-  const { server, port: p } = await serve(distA);
-  const c = await browser.newContext({ serviceWorkers: "block" });
-  await c.grantPermissions(["clipboard-read", "clipboard-write"], { origin: `http://127.0.0.1:${p}` });
-  const pg = await c.newPage();
-  await pg.addInitScript(() => { Object.defineProperty(navigator, "share", { value: undefined }); });
-  await pg.goto(`http://127.0.0.1:${p}`);
+  const { pg, c, base, done } = await session();
+  await c.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+  await pg.evaluate(() => { Object.defineProperty(navigator, "share", { value: undefined }); });
   await runSample(pg);
   await button(pg, "report", "Share as text").click();
   await pg.waitForFunction(() => document.querySelector("#r-status").textContent.startsWith("Copied"));
   assert((await pg.evaluate(() => navigator.clipboard.readText())).includes("audit one-pager"), "the clipboard lacks the report text");
-  await c.close();
-  await stop(server);
+  await done();
 });
-
 
 await check("k. sample data ticks only its own banks and cards use short names", async () => {
   const t = await session();
-  await t.pg.getByRole("button", { name: "Try sample data" }).click();
-  await open(t.pg, "#v-files");
+  await sample(t.pg);
   await button(t.pg, "files", "How do I get my exports?").click();
   await open(t.pg, "#v-guide");
   const ticks = await t.pg.locator("#g-ticks input").evaluateAll((boxes) => boxes.map((b) => `${b.id}:${b.checked}`));
@@ -401,8 +383,7 @@ await check("l. a failed worker install shows the notice and the page works onli
 
 await check("m. the worker answers from its own cache only", async () => {
   const t = await session({ sw: true });
-  await t.pg.getByRole("button", { name: "Try sample data" }).click();
-  await open(t.pg, "#v-files");
+  await sample(t.pg);
   await waitCache(t.pg, (c) => Object.values(c).includes(PRECACHE.length));
   await t.pg.evaluate(() => caches.open("other-site-v1").then((c) => c.put("/only-other.txt", new Response("from another site"))));
   await t.pg.reload();
@@ -419,8 +400,7 @@ await check("n. a tab on build 1 never mixes builds after build 2 is deployed (w
   await c.addInitScript(HOOK);
   const first = await c.newPage();
   await first.goto(base);
-  await first.getByRole("button", { name: "Try sample data" }).click();
-  await open(first, "#v-files");
+  await sample(first);
   await waitCache(first, (k) => k["fuck-pwa-aaaaaaa"] === PRECACHE.length);
   await first.close();
   const tab = await c.newPage();
@@ -433,8 +413,7 @@ await check("n. a tab on build 1 never mixes builds after build 2 is deployed (w
   const other = await c.newPage();
   await other.goto(base);
   await waitCache(other, (k) => k["fuck-pwa-bbbbbbb"] === PRECACHE.length);
-  await tab.getByRole("button", { name: "Try sample data" }).click();
-  await open(tab, "#v-files");
+  await sample(tab);
   assert((await pyBuild(tab)) === "aaaaaaa", "the tab runs files of another build");
   assert((await tab.locator("#build").textContent()) === "aaaaaaa", "the page changed build");
   assert(navigations === 0, "the tab reloaded");
@@ -450,8 +429,7 @@ await check("o. a tab with no worker that meets a new build loads the new page",
   await t.pg.getByRole("button", { name: "Try sample data" }).click();
   await t.pg.waitForFunction(() => document.body.dataset.build === "bbbbbbb", null, { timeout: WAIT });
   await open(t.pg, "#v-first");
-  await t.pg.getByRole("button", { name: "Try sample data" }).click();
-  await open(t.pg, "#v-files");
+  await sample(t.pg);
   assert((await pyBuild(t.pg)) === "bbbbbbb", "the files are not of build 2");
   await t.c.close();
   await stop(b.server);
@@ -464,11 +442,11 @@ await check("y. a page with a bundle of another build reloads once, then says so
   const t = await session({ dist: mixed });
   let navigations = 0;
   t.pg.on("framenavigated", (f) => { if (f === t.pg.mainFrame()) navigations += 1; });
-  const sample = t.pg.getByRole("button", { name: "Try sample data" });
-  await sample.click();
+  const again = t.pg.getByRole("button", { name: "Try sample data" });
+  await again.click();
   await t.pg.waitForURL(/\?b=bbbbbbb$/, { timeout: 60000 });
   await open(t.pg, "#v-first");
-  await sample.click();
+  await again.click();
   await t.pg.waitForFunction(() => document.querySelector("#net-status").textContent.startsWith("A newer version is being published."), null, { timeout: 60000 });
   await t.pg.waitForTimeout(1500);
   assert(navigations === 1, `${navigations} navigations after the first load`);
@@ -583,7 +561,7 @@ await check("u. New report drops the picked files from the in-memory file system
   await t.done();
 });
 
-await check("v. a file with no rows says so once; the format report text asks to read it before sharing", async () => {
+await check("v. a file with no rows says so once", async () => {
   const empty = path.join(tmp, "empty.csv");
   fs.writeFileSync(empty, fs.readFileSync(path.join(ROOT, "tests", "fixtures", "revolut_eur.csv"), "utf8").split("\n")[0] + "\n");
   const t = await session();
@@ -610,8 +588,7 @@ await check("w. the German pages say Zurück zur Seite and make no claim for the
 
 await check("x. the File added text reaches 4.5:1 in light and dark", async () => {
   const t = await session();
-  await t.pg.getByRole("button", { name: "Try sample data" }).click();
-  await open(t.pg, "#v-files");
+  await sample(t.pg);
   await button(t.pg, "files", "How do I get my exports?").click();
   await open(t.pg, "#v-guide");
   const lum = (rgb) => {

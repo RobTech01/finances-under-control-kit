@@ -34,11 +34,6 @@
   };
 
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-  function size(bytes) {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  }
   const paint = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
 
   // ---- views ----
@@ -57,8 +52,7 @@
     $("#w-note").textContent = note;
     const bar = $("#w-bar");
     bar.hidden = percent === undefined;
-    if (typeof percent === "number") bar.value = percent;
-    else bar.removeAttribute("value");
+    if (!bar.hidden) bar.value = percent;
     if (state.view !== "working") show("working");
   }
 
@@ -96,7 +90,7 @@
   async function startEngine() {
     // The progress bar is for the first load. With a worker in control the files come from the cache.
     const counted = RUNTIME_BYTES && !(navigator.serviceWorker && navigator.serviceWorker.controller);
-    working("Loading the report engine", "This happens the first time only. After that the page works with no network.",
+    working("Loading the report engine", counted ? "The first visit takes longer. After that the page works offline." : "",
       counted ? 0 : undefined);
     const stop = counted ? countRuntimeBytes((got) => {
       if (state.view === "working") $("#w-bar").value = Math.min(99, Math.round((got / RUNTIME_BYTES) * 100));
@@ -167,11 +161,11 @@
 
   function entryFor(eng, path, from) {
     const info = eng.call("inspect", path);
-    return { path, name: baseName(path), from, size: eng.py.FS.stat(path).size, info };
+    return { path, name: baseName(path), from, info };
   }
 
   function failed(name, message) {
-    return { path: null, name, size: 0, info: { ok: false, message, report: "" } };
+    return { path: null, name, info: { ok: false, message, report: "" } };
   }
 
   async function addFiles(files) {
@@ -237,7 +231,6 @@
   }
 
   const good = () => state.entries.filter((e) => e.info.ok);
-  const problems = () => state.entries.filter((e) => !e.info.ok);
 
   function warnings() {
     if (!state.engine || !state.entries.length) return [];
@@ -255,29 +248,19 @@
   }
 
   // ---- rendering ----
-  // The short name from sources.json. The registry label stays for a format with no entry.
-  function shortName(info) {
-    const source = state.sources.find((s) => s.key === info.key);
-    return source ? source.name : info.format;
-  }
   function foundText(info) {
-    if (!info.first) return `${shortName(info)}, no rows`;
-    return `${shortName(info)}, ${info.first} to ${info.last}`;
+    // The registry label stays when sources.json did not load.
+    const name = state.sources.find((s) => s.key === info.key)?.name ?? info.format;
+    return info.first ? `${name}, ${info.first} to ${info.last}` : `${name}, no rows`;
   }
 
-  function clipboardOrSelect(text, node, status) {
-    const select = () => {
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      const selection = getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      status("Selected. Copy it by hand.");
-    };
+  async function copyOrSelect(text, select, status, done) {
     try {
-      navigator.clipboard.writeText(text).then(() => status("Copied."), select);
+      await navigator.clipboard.writeText(text);
+      status.textContent = done;
     } catch (error) {
       select();
+      status.textContent = "Selected. Copy it by hand.";
     }
   }
 
@@ -289,7 +272,7 @@
       el("button", { class: "rm", type: "button", "aria-label": `Remove ${entry.name}`, text: "Remove",
         onclick: () => removeEntry(entry) }));
     const row = el("li", { class: info.ok ? "row" : "row bad" }, top);
-    if (entry.size) row.append(el("span", { class: "small", text: [entry.from ? `From ${entry.from}` : "", size(entry.size)].filter(Boolean).join(", ") }));
+    if (entry.from) row.append(el("span", { class: "small", text: `From ${entry.from}` }));
     if (info.ok) {
       row.append(el("span", { class: "info", text: info.first ? `${foundText(info)}, ${plural(info.rows, "row")}` : foundText(info) }));
       if (info.skipped) row.append(el("span", { class: "note", text: `${plural(info.skipped, "row")} skipped.` }));
@@ -301,7 +284,7 @@
       const mask = el("pre", { class: "mask", text: info.report });
       row.append(el("span", { class: "small", text: "Format report. Values are masked. Read it before you share it." }), mask,
         el("button", { class: "btn", type: "button", text: "Copy format report",
-          onclick: () => clipboardOrSelect(info.report, mask, (message) => { status.textContent = message; }) }),
+          onclick: () => copyOrSelect(info.report, () => getSelection().selectAllChildren(mask), status, "Copied.") }),
         status);
     }
     row.append(reportLinks(info.report ? "missing-bank.yml" : "problem.yml"));
@@ -321,8 +304,7 @@
     for (const e of mine) card.append(el("div", { class: "found", text: foundText(e.info) }));
     const body = el("div", { id, class: "rows", hidden: !open });
     if (open) {
-      body.append(el("p", { class: "small", text: `Choose this format: ${source.format}` }),
-        el("ol", {}, ...source.steps.map((step) => el("li", { text: step }))));
+      body.append(el("ol", {}, ...source.steps.map((step) => el("li", { text: step }))));
       for (const trap of source.traps) body.append(el("p", { class: "trap", text: trap }));
       if (!source.confirmed) body.append(el("p", { class: "note", text: "These steps are not yet confirmed on a phone." }));
       body.append(el("button", { class: "btn", type: "button", text: "Add this file", onclick: () => $("#picker").click() }));
@@ -336,7 +318,7 @@
   }
 
   function render() {
-    const ready = good().length > 0 && problems().length === 0;
+    const ready = state.entries.length > 0 && state.entries.every((e) => e.info.ok);
     if (state.view === "guide") {
       $("#g-ticks").replaceChildren(...state.sources.map((s) => {
         const box = el("input", { type: "checkbox", id: `tick-${s.key}`,
@@ -374,7 +356,7 @@
   // ---- the run ----
   async function createReport() {
     const chosen = good();
-    working(`Reading ${plural(chosen.length, "file")}`, "Nothing leaves this device.");
+    working(`Reading ${plural(chosen.length, "file")}`, "");
     await paint();
     let out;
     try {
@@ -422,7 +404,6 @@
 
   async function shareText() {
     const text = state.reportText;
-    const status = (message) => { $("#r-status").textContent = message; };
     try {
       if (navigator.share) {
         await navigator.share({ text });
@@ -433,22 +414,18 @@
     }
     const box = $("#r-text");
     box.value = text;
-    try {
-      await navigator.clipboard.writeText(text);
-      status("Copied the report text.");
-    } catch (error) {
+    await copyOrSelect(text, () => {
       box.hidden = false;
       box.focus();
       box.select();
-      status("Selected. Copy it by hand.");
-    }
+    }, $("#r-status"), "Copied the report text.");
   }
 
   // ---- events ----
   const actions = {
     pick: () => $("#picker").click(),
     guide: () => { state.back = state.view; show("guide"); },
-    back: () => show(state.back === "guide" ? "first" : state.back),
+    back: () => show(state.back),
     files: () => show("files"),
     sample: loadSamples,
     create: createReport,

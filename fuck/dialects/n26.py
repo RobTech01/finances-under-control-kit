@@ -1,31 +1,12 @@
-"""N26 CSV dialect, in three known layouts.
+"""N26 CSV dialect, in three layouts taken from one public importer.
 
-The layouts come from one public importer.
-No real file was read, so the format stays unchecked.
-The file is UTF-8 with a comma delimiter and quoted fields.
-Dates are ISO dates.
-Amounts use a decimal point, and a minus sign marks a debit.
-A decimal comma is not accepted, so the row becomes a skipped row.
-Its reason is "malformed".
-
-LAYOUTS is one table.
-It maps each field of the parser to a column name of each layout.
-The header must match one layout in every field name, with the same case.
-The category column may be absent.
-
-The file holds no number of its own account.
-So account_iban stays empty.
-The other side of a row may hold an IBAN.
-Then the generic rules can find a transfer to an exported account.
-The file has no row id.
-So a hash of the stable fields plus a repeat counter makes the tx_id.
-The category and the type text stay out, because they change between exports.
-The counter keeps two identical rows of one file apart.
+Amounts have a decimal point and dates are ISO dates.
+The header must match one layout exactly, but the category column may be absent.
 
 Known limit: two layouts name no account.
 Two N26 accounts then share one label, and identical rows collapse.
-So the Logs page tells the user to give the files of one N26 account only.
-Known limit, unconfirmed on a real file: in the English v2 layout,
+Known limit: a renamed account reads as a second one, so files that overlap count twice.
+Known limit, not seen on a real file: in the English v2 layout,
 a move between the main account and a Space may show as two rows.
 Both rows then count as income and spending.
 """
@@ -33,20 +14,19 @@ Both rows then count as income and spending.
 from __future__ import annotations
 
 import csv
-import io
 import re
-from collections import Counter
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-from fuck.model import Format, ParseResult, SkippedRow, Transaction, derive_tx_id
+from fuck.dialects._rows import collect, filled, first_line, numbered_ids
+from fuck.model import Format, ParseResult, Transaction
 
 INFO = Format("N26 CSV", checked=False)
 
 _OPTIONAL = ("Kategorie", "Category")
-# Layout name: its columns in file order, then the column of each parser field.
-# "account" is the account name, and only one layout has it.
+# Each layout: its columns in file order, then the column of each parser field.
 LAYOUTS = {
     "german": (
         ("Datum", "Empfänger", "Kontonummer", "Transaktionstyp", "Verwendungszweck", "Kategorie",
@@ -71,6 +51,7 @@ LAYOUTS = {
     ),
 }
 
+# The category and the type text change between exports, so they stay out of the id.
 _ID_FIELDS = ("payee", "iban", "memo", "amount", "foreign_amount", "foreign_currency")
 _NO_ACCOUNT_NAME = ("This file does not name its account. Use the files of one N26",
                     "account only in one run.")
@@ -81,74 +62,52 @@ _IBAN = re.compile(r"[A-Z]{2}\d{2}[A-Z0-9]{11,30}")
 
 def _layout(header: list[str]) -> dict[str, str] | None:
     """Return the field map of the layout that the header matches, else None."""
-    header = [name.strip() for name in header]
     for columns, fields in LAYOUTS.values():
         if header == list(columns) or header == [c for c in columns if c not in _OPTIONAL]:
             return fields
     return None
 
 
-def _first_row(text: str) -> list[str]:
-    return next(csv.reader(io.StringIO(text, newline="")), [])
+def _header(rows) -> list[str]:
+    return [name.strip() for name in next(rows, [])]
 
 
 def sniffs(sample: bytes) -> bool:
-    # utf-8-sig strips a leading UTF-8 BOM if present.
-    return _layout(_first_row(sample.decode("utf-8-sig", errors="replace"))) is not None
+    return _layout(_header(csv.reader([first_line(sample)]))) is not None
 
 
 def parse(path: Path) -> ParseResult:
     with open(path, newline="", encoding="utf-8-sig") as fh:
         rows = csv.reader(fh)
-        header = [name.strip() for name in next(rows, [])]
+        header = _header(rows)
         fields = _layout(header)
         if fields is None:
             raise ValueError(f"no N26 header line in {path.name}")
+        tx_id = numbered_ids()
 
-        transactions: list[Transaction] = []
-        skipped: list[SkippedRow] = []
-        # Counts repeats of one row within this file only.
-        repeats: Counter[tuple[str, ...]] = Counter()
-
-        for row in rows:
-            if not any(cell.strip() for cell in row):
-                continue  # An empty line or a line of blank cells.
-            cells = dict(zip(header, (c.strip() for c in row)))
-            amount_cell, day_cell = cells.get(fields["amount"], ""), cells.get(fields["date"], "")
-            if len(row) != len(header) or not _AMOUNT.fullmatch(amount_cell) or not _DATE.fullmatch(day_cell):
-                skipped.append(SkippedRow(reason="malformed", raw=repr(row)))
-                continue
-            try:
-                booked_date = date.fromisoformat(day_cell)
-            except ValueError:
-                skipped.append(SkippedRow(reason="malformed", raw=repr(row)))
-                continue
-
-            name = cells.get(fields.get("account", ""), "")
-            account = f"N26 {name}" if name else "N26"
-            # No row id exists.
-            # So the id hashes the stable fields, with a counter for repeats.
-            # The category and the type text vary between exports, so they stay out.
-            key = ("n26", account, day_cell, *(cells[fields[f]] for f in _ID_FIELDS))
-            tx_id = derive_tx_id(*key, str(repeats[key]))
-            repeats[key] += 1
-
-            iban = cells[fields["iban"]].replace(" ", "").upper()
-            transactions.append(
-                Transaction(
-                    source="n26",
-                    account=account,
-                    booked_date=booked_date,
-                    amount_eur=Decimal(amount_cell),
-                    currency="EUR",
-                    raw_amount=amount_cell,
-                    payee_raw=cells[fields["payee"]],
-                    tx_id=tx_id,
-                    memo=cells[fields["memo"]],
-                    booking_type=cells[fields["kind"]],
-                    counterparty_iban=iban if _IBAN.fullmatch(iban) else None,
-                )
+        def transaction(row: list[str]) -> Transaction | str:
+            if len(row) != len(header):
+                return "malformed"
+            by_name = dict(zip(header, (c.strip() for c in row)))
+            cell = {field: by_name[column] for field, column in fields.items()}
+            if not _AMOUNT.fullmatch(cell["amount"]) or not _DATE.fullmatch(cell["date"]):
+                return "malformed"
+            booked = date.fromisoformat(cell["date"])
+            account = " ".join(filter(None, ("N26", cell.get("account"))))
+            iban = cell["iban"].replace(" ", "").upper()
+            return Transaction(
+                source="n26",
+                account=account,
+                booked_date=booked,
+                amount_eur=Decimal(cell["amount"]),
+                currency="EUR",
+                raw_amount=cell["amount"],
+                payee_raw=cell["payee"],
+                tx_id=tx_id("n26", account, cell["date"], *(cell[f] for f in _ID_FIELDS)),
+                memo=cell["memo"],
+                booking_type=cell["kind"],
+                counterparty_iban=iban if _IBAN.fullmatch(iban) else None,
             )
 
-    notes = () if "account" in fields else _NO_ACCOUNT_NAME
-    return ParseResult(transactions=transactions, skipped=tuple(skipped), notes=notes)
+        result = collect(filled(rows), transaction)
+    return result if "account" in fields else replace(result, notes=_NO_ACCOUNT_NAME)

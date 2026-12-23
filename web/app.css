@@ -1,10 +1,10 @@
-/* Tokens and sizes follow the design picker: neutral surfaces, blue for the main button and links only.
+/* Neutral surfaces, blue for the main button and links only.
    Green, orange and red mark data and warnings. Text is 16px or more. Notes are 13px. Tap targets are 44px or more. */
 :root { --desk:#ececea; --bg:#fff; --field:#f3f3f1; --t1:#1d1d1f; --t2:#3a3a3a; --t3:#6b6b68; --line:#dededb;
-  --green:#1f8a3a; --green-text:#1a7f33; --orange:#b35f00; --red:#c9372c; --tint:#f6ebdc; --blue:#0a66d8; --on-blue:#fff;
+  --green-text:#1a7f33; --orange:#b35f00; --red:#c9372c; --tint:#f6ebdc; --blue:#0a66d8; --on-blue:#fff;
   --sans:-apple-system,"SF Pro Text",system-ui,"Segoe UI",Roboto,sans-serif; color-scheme:light; }
 @media (prefers-color-scheme: dark) { :root { --desk:#111; --bg:#1f1f1f; --field:#2c2c2e; --t1:#ececec; --t2:#cfcfcf; --t3:#9a9a9a; --line:#383838;
-  --green:#30d158; --green-text:#30d158; --orange:#ffa53a; --red:#ff6b5f; --tint:#3a2f1f; --blue:#4c9bff; --on-blue:#06223f; color-scheme:dark; } }
+  --green-text:#30d158; --orange:#ffa53a; --red:#ff6b5f; --tint:#3a2f1f; --blue:#4c9bff; --on-blue:#06223f; color-scheme:dark; } }
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }
 html { -webkit-text-size-adjust:100%; }
@@ -25,20 +25,21 @@ h1:focus { outline:none; }
 .p { color:var(--t2); margin:0; }
 .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 
-/* buttons and links: real buttons, styled as the picker shows them */
+/* buttons and links */
 button { font:inherit; color:inherit; }
 .btn { min-height:50px; width:100%; padding:0 16px; border:0; border-radius:12px; background:var(--field); color:var(--t1);
   font:600 17px var(--sans); text-align:center; cursor:pointer; }
 .btn.blue { background:var(--blue); color:var(--on-blue); }
 .btn[disabled] { opacity:.45; cursor:default; }
-.lnk { min-height:44px; padding:0; border:0; background:none; color:var(--blue); font:16px var(--sans); text-align:left;
-  text-decoration:underline; text-underline-offset:3px; cursor:pointer; display:inline-flex; align-items:center; align-self:flex-start; }
+.lnk, .rm { min-height:44px; padding:0; border:0; background:none; color:var(--blue); font:16px var(--sans);
+  text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
+.lnk { text-align:left; display:inline-flex; align-items:center; align-self:flex-start; }
 a { color:var(--blue); text-underline-offset:3px; }
-a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, textarea:focus-visible {
+a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible {
   outline:3px solid var(--blue); outline-offset:2px; }
 
 /* guide */
-.ticks { border:0; margin:0; padding:0; display:flex; flex-direction:column; }
+.ticks { border:0; margin:0; padding:0; }
 .tick { min-height:44px; display:flex; align-items:center; gap:12px; cursor:pointer; }
 .tick input { width:24px; height:24px; margin:0; accent-color:var(--blue); flex:none; }
 .card { border:1px solid var(--line); border-radius:14px; padding:4px 14px 12px; display:flex; flex-direction:column; gap:8px; }
@@ -52,7 +53,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .found { font-size:14px; color:var(--t2); background:var(--field); border-radius:8px; padding:8px 10px; overflow-wrap:anywhere; }
 .trap { color:var(--t2); margin:0; }
 .warn { margin:0; padding:10px 12px; list-style:none; border-radius:10px; background:var(--tint); color:var(--t1); display:flex; flex-direction:column; gap:6px; }
-.warn:empty { display:none; }
+.warn:empty, .net:empty, .fail:empty { display:none; }
 .warn li::before { content:"!"; display:inline-block; width:20px; height:20px; margin-right:8px; border-radius:50%; background:var(--orange);
   color:#fff; font:700 13px/20px var(--sans); text-align:center; }
 
@@ -62,8 +63,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .row.bad { border-color:var(--red); }
 .row .top { display:flex; justify-content:space-between; align-items:center; gap:8px; }
 .row .fname { font-weight:600; overflow-wrap:anywhere; min-width:0; }
-.row .rm { min-height:44px; min-width:44px; padding:0 4px; border:0; background:none; color:var(--blue); font:16px var(--sans); text-decoration:underline;
-  text-underline-offset:3px; cursor:pointer; flex:none; }
+.row .rm { min-width:44px; padding:0 4px; flex:none; }
 .row .info { color:var(--t2); overflow-wrap:anywhere; }
 .row .note { color:var(--orange); font-size:13px; }
 .row .err { color:var(--red); font-weight:600; overflow-wrap:anywhere; }
@@ -73,8 +73,6 @@ pre.mask { margin:0; padding:8px 10px; border-radius:8px; background:var(--field
 .links { display:flex; flex-wrap:wrap; gap:0 18px; }
 .links a { display:inline-flex; align-items:center; min-height:44px; }
 .net { color:var(--orange); }
-.net:empty { display:none; }
-.fail:empty { display:none; }
 .fail p { margin:0; font-weight:600; color:var(--red); }
 
 /* working */

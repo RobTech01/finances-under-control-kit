@@ -13,6 +13,7 @@ from fuck import dialects
 from fuck.__main__ import main
 from fuck.audit import InputError, audit
 from fuck.report import render
+from tests.test_dialects_camt import _file
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -371,25 +372,8 @@ def test_an_unmatched_transfer_candidate_stays_income_and_spending(tmp_path):
     assert [p[:2] for p in a.payees] == [("shop synth", Decimal("80.00"))]
 
 
-_CAMT_ENTRY = """<Ntry>
-<Amt Ccy="EUR">{eur}</Amt><CdtDbtInd>{ind}</CdtDbtInd>
-<Sts><Cd>BOOK</Cd></Sts>
-<BookgDt><Dt>{day}</Dt></BookgDt>
-<AcctSvcrRef>{ref}</AcctSvcrRef>
-<NtryDtls><TxDtls><RltdPties>
-<{party}><Pty><Nm>{name}</Nm></Pty></{party}>
-</RltdPties></TxDtls></NtryDtls>
-</Ntry>
-"""
-
-
 def _camt(tmp_path, *entries):
-    """entries: (EUR, CRDT or DBIT, day, party element, name); only the other party names the payee."""
-    body = "".join(_CAMT_ENTRY.format(eur=e, ind=i, day=d, ref=f"2026060000000000{n}", party=p, name=m)
-                   for n, (e, i, d, p, m) in enumerate(entries))
-    (tmp_path / "giro.xml").write_text(_PAYPAL_DEBIT.split("<Ntry>")[0] + body
-                                       + "</Rpt></BkToCstmrAcctRpt></Document>\n")
-    return audit([tmp_path / "giro.xml"])
+    return audit([_file(tmp_path, *entries)])
 
 
 def test_a_friend_paying_back_nets_against_what_you_paid_them(tmp_path):

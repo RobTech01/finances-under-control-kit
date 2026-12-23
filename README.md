@@ -1,7 +1,11 @@
 # Finances Under Control Kit
 
 See your savings rate, your fixed costs and where your money moved, from
-your own bank exports. It runs on your machine. Nothing is uploaded.
+your own bank exports.
+
+**[Open it in the browser](https://robtech01.github.io/finances-under-control-kit/)**,
+or run it on your machine with Python. Both read your files on your
+device and send nothing.
 
 ## What it does
 
@@ -11,7 +15,8 @@ payments, and prints one page:
 
 1. **Logs**: what the page saw and what it did not see.
 2. **The five numbers**: savings rate, fixed-cost ratio, recurring
-   margin, income streams, emergency fund.
+   margin and income streams. The fifth, the emergency fund, stays n/a,
+   because the tool reads no balances.
 3. **Moved between your accounts**: transfers, kept out of the numbers.
 4. **Fixed costs**: recurring payments, ranked by cost per year.
 5. **Largest variable payees**: where the rest went.
@@ -29,7 +34,7 @@ payments, and prints one page:
 
 The page marks every file whose format is not yet checked.
 
-## Run it
+## Run it on your machine
 
 You need Python 3.10 or newer. There is nothing to install: the tool
 uses only the standard library.
@@ -54,16 +59,10 @@ folders.
 
 ## Privacy
 
-The tool makes no network calls and stores nothing. All sample data in
-this repo is invented. Never put real bank data into an issue.
-
-## On your phone
-
-https://robtech01.github.io/finances-under-control-kit/ runs the same
-audit in the browser. Pick your export files, and the page reads them
-on the device. It sends nothing and stores nothing but its own files.
-After the first load it works with no network. To keep it, add the page
-to your home screen.
+The command line tool makes no network calls and stores nothing. The
+browser page stores only its own files, so it works offline after the
+first load. All sample data in this repo is invented. Never put real
+bank data into an issue.
 
 ## Development
 

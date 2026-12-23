@@ -2,7 +2,6 @@
   {
     "key": "revolut",
     "name": "Revolut",
-    "format": "CSV",
     "steps": [
       "Open the app, then the account.",
       "Open \"Statement\".",
@@ -14,19 +13,17 @@
   {
     "key": "camt",
     "name": "Your bank (camt XML)",
-    "format": "CAMT",
     "steps": [
       "Open your online banking in the browser.",
       "Open the account, then \"Umsätze\".",
       "Choose \"Export\", then \"CAMT\"."
     ],
-    "traps": ["The file is a ZIP. This page reads the ZIP."],
+    "traps": ["The export is a ZIP. Add it as it is."],
     "confirmed": true
   },
   {
     "key": "tr",
     "name": "Trade Republic",
-    "format": "Transaktionsexport",
     "steps": [
       "Open the app, then your profile.",
       "Open \"Kontoauszüge\".",
@@ -38,20 +35,21 @@
   {
     "key": "paypal",
     "name": "PayPal",
-    "format": "CSV with all transactions",
     "steps": [
       "Open paypal.com in the browser, not in the app.",
       "Open \"Aktivitäten\", then \"Alle Berichte\".",
       "Choose \"Aktivitätsbericht\".",
       "Choose all transactions and the CSV format."
     ],
-    "traps": ["One request covers at most 12 months. Request older months again."],
+    "traps": [
+      "One request covers at most 12 months. Request older months again.",
+      "This page reads only the file with English column names, such as Date and Name."
+    ],
     "confirmed": true
   },
   {
     "key": "dkb",
     "name": "DKB",
-    "format": "CSV",
     "steps": [
       "Open your banking in the browser, then the account.",
       "Export the \"Umsätze\" as CSV."
@@ -62,7 +60,6 @@
   {
     "key": "n26",
     "name": "N26",
-    "format": "CSV",
     "steps": [
       "Open the web app, then \"Downloads\".",
       "Export the CSV."

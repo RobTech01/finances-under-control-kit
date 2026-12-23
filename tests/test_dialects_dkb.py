@@ -97,12 +97,6 @@ def test_parse_reads_the_semicolon_layout_and_a_file_without_blank_line(tmp_path
     assert (tx.account, tx.account_iban, tx.amount_eur) == ("DKB 4931", OWN_IBAN, Decimal("-12.50"))
 
 
-def test_parse_reads_an_iban_written_with_spaces(tmp_path):
-    above = [_line(("Girokonto", "DE44 5001 0517 5407 3249 31"))]
-    (tx,) = dkb.parse(_file(tmp_path, _row(), above=above)).transactions
-    assert tx.account_iban == OWN_IBAN
-
-
 def test_a_file_without_an_iban_line_has_no_account_iban(tmp_path):
     (tx,) = dkb.parse(_file(tmp_path, _row(), above=[])).transactions
     assert (tx.account, tx.account_iban) == ("DKB", None)
@@ -143,11 +137,6 @@ def test_a_row_with_too_few_fields_is_skipped_as_malformed(tmp_path):
     result = dkb.parse(path)
     assert len(result.transactions) == 1
     assert result.skipped == (SkippedRow(reason="malformed", raw="['01.02.26', '01.02.26', 'Gebucht']"),)
-
-
-def test_an_amount_with_a_thousands_dot_and_euro_sign_parses(tmp_path):
-    (tx,) = dkb.parse(_file(tmp_path, _row(amount="-1.234,56 €"))).transactions
-    assert tx.amount_eur == Decimal("-1234.56")
 
 
 def test_identical_rows_stay_two_rows_with_stable_distinct_ids(tmp_path):
@@ -203,7 +192,8 @@ def test_fixture_transfer_is_recognised_when_the_other_account_is_exported():
 
 
 @pytest.mark.parametrize("cell, value", [("1234,56", "1234.56"), ("-1234,56", "-1234.56"),
-                                         ("-12345,60 €", "-12345.60"), ("1.234,56", "1234.56")])
+                                         ("-12345,60 €", "-12345.60"), ("1.234,56", "1234.56"),
+                                         ("-1.234,56 €", "-1234.56")])
 def test_an_amount_with_or_without_thousands_dots_parses(tmp_path, cell, value):
     kind = "Ausgang" if cell.startswith("-") else "Eingang"
     (tx,) = dkb.parse(_file(tmp_path, _row(kind=kind, amount=cell))).transactions
@@ -214,13 +204,6 @@ def test_an_amount_with_or_without_thousands_dots_parses(tmp_path, cell, value):
 def test_an_english_or_misgrouped_amount_stays_malformed(tmp_path, cell):
     result = dkb.parse(_file(tmp_path, _row(amount=cell)))
     assert [s.reason for s in result.skipped] == ["malformed"]
-
-
-@pytest.mark.parametrize("cell", [OWN_IBAN, f"Girokonto {OWN_IBAN}", "IBAN: DE44 5001 0517 5407 3249 31",
-                                  f"Konto: {OWN_IBAN} (Haupt)"])
-def test_the_iban_is_found_inside_its_cell(tmp_path, cell):
-    (tx,) = dkb.parse(_file(tmp_path, _row(), above=[_line(("Girokonto", cell))])).transactions
-    assert tx.account_iban == OWN_IBAN
 
 
 def test_a_labelled_and_a_bare_iban_cell_give_the_same_ids(tmp_path):
@@ -252,6 +235,9 @@ def test_a_footer_line_with_text_is_malformed(tmp_path):
 @pytest.mark.parametrize("cell, expected", [
     (OWN_IBAN, OWN_IBAN),
     ("DE44 5001 0517 5407 3249 31", OWN_IBAN),
+    (f"Girokonto {OWN_IBAN}", OWN_IBAN),
+    ("IBAN: DE44 5001 0517 5407 3249 31", OWN_IBAN),
+    (f"Konto: {OWN_IBAN} (Haupt)", OWN_IBAN),
     (f"{OWN_IBAN} Haupt", OWN_IBAN),                       # a word after the IBAN
     ("DE44 5001 0517 5407 3249 31 Haupt", OWN_IBAN),
     ("BE68 5390 0754 7034 EUR", "BE68539007547034"),       # a currency code after a short IBAN

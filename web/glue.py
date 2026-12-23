@@ -11,16 +11,20 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 import zipfile
+from collections import defaultdict
 from datetime import date
 from pathlib import Path, PurePosixPath
 
 from fuck import dialects, view
-from fuck.audit import EXPORT_SUFFIXES, InputError, _facts, _months, audit
+from fuck.audit import EXPORT_SUFFIXES, InputError, audit, file_facts, months_between
 from fuck.detect import MIN_MONTHS
-from fuck.report import plural, render
+from fuck.normalize import TYPED_SOURCES
+from fuck.report import plural, render, too_short
 
 MAX_MEMBER = 64 * 1024 * 1024  # Bytes of one ZIP member after unpacking.
+MAX_GAP = 31  # Days without a row between two files of one source, before the page asks.
 MAX_TOTAL = 256 * 1024 * 1024  # Bytes of all members of one ZIP after unpacking.
+OFFICE = {"[Content_Types].xml", "mimetype"}  # An .xlsx or .ods is a ZIP that holds one of these.
 
 
 def _free(folder: Path, name: str) -> Path:
@@ -38,14 +42,16 @@ def unpack(path: str) -> dict:
     A ZIP gives its CSV and XML members, written beside the ZIP.
     A member keeps only its base name, so no member can leave the folder.
     A member over the size limits is skipped.
-    The declared size decides before any byte is read.
-    Any other file gives itself.
+    The declared size decides before any byte is read, and a false size fails the checksum.
+    Any other file gives itself, and so does a spreadsheet.
     """
     source = Path(path)
     if not zipfile.is_zipfile(source):
         return {"paths": [path], "skipped": []}
     out, skipped, total = [], [], 0
     with zipfile.ZipFile(source) as zf:
+        if OFFICE & set(zf.namelist()):
+            return {"paths": [path], "skipped": []}
         for info in zf.infolist():
             name = PurePosixPath(info.filename.replace("\\", "/")).name
             if info.is_dir() or not name or name.startswith(".") or Path(name).suffix.lower() not in EXPORT_SUFFIXES:
@@ -53,12 +59,9 @@ def unpack(path: str) -> dict:
             if info.file_size > MAX_MEMBER or total + info.file_size > MAX_TOTAL:
                 skipped.append(name)
                 continue
+            total += info.file_size
             with zf.open(info) as member:
-                data = member.read(MAX_MEMBER + 1)  # The header size can lie, so count what we read.
-            if len(data) > MAX_MEMBER or total + len(data) > MAX_TOTAL:
-                skipped.append(name)
-                continue
-            total += len(data)
+                data = member.read(MAX_MEMBER)  # The limit bounds the memory, whatever the header says.
             target = _free(source.parent, name)
             target.write_bytes(data)
             out.append(str(target))
@@ -85,7 +88,7 @@ def inspect(path: str) -> dict:
         return _refuse(p, "is not valid XML.")
     except OSError as e:
         return _refuse(p, f"cannot be read: {e.strerror}.")
-    facts = _facts(p, result)
+    facts = file_facts(p.name, result)
     return {
         "ok": True,
         "format": dialects.REGISTRY[facts.dialect].INFO.label,
@@ -103,14 +106,26 @@ def check(inspections: list[dict], ticked_keys: list[str]) -> list[str]:
     """Warnings to show before a run. Each one is a short sentence with the next step."""
     found = [i for i in inspections if i.get("ok")]
     have = {i["key"] for i in found}
-    warnings = [f"No file for {dialects.REGISTRY[k].INFO.label if k in dialects.REGISTRY else k} yet. Add one or untick it."
+    warnings = [f"No file for {dialects.REGISTRY[k].INFO.label} yet. Add one or untick it."
                 for k in ticked_keys if k not in have]
-    spans = [(date.fromisoformat(i["first"]), date.fromisoformat(i["last"])) for i in found if i["first"]]
+    spans: dict[str, list[tuple[date, date]]] = defaultdict(list)
+    for i in found:
+        if i["first"]:  # The pockets of a wallet are one source. At a bank, each account is one.
+            for source in [i["key"]] if i["key"] in TYPED_SOURCES else i["accounts"]:
+                spans[source].append((date.fromisoformat(i["first"]), date.fromisoformat(i["last"])))
+    for files in spans.values():  # One source covers one period with all its files, so a hole needs a warning.
+        files.sort()
+        end = files[0][1]
+        for start, stop in files[1:]:
+            if (start - end).days > MAX_GAP:
+                warnings.append(f"One source has no rows from {end} to {start}. Check that no export is missing.")
+            end = max(end, stop)
     if spans:
-        first, last = max(s[0] for s in spans), min(s[1] for s in spans)
+        first = max(files[0][0] for files in spans.values())
+        last = min(max(stop for _, stop in files) for files in spans.values())
         if first > last:
             warnings.append("The files share no dates. Export the same period from each source.")
-        elif _months(first, last) < MIN_MONTHS:
+        elif too_short(months_between(first, last)):
             warnings.append(f"The files share {plural((last - first).days + 1, 'day')}. Export at least {MIN_MONTHS} months.")
     return warnings
 

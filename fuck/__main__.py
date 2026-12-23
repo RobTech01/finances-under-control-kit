@@ -1,14 +1,8 @@
 """Command line: python -m fuck audit [--html OUT] <file-or-folder>...
 
-This module owns argv, output streams and exit codes.
-Exit 0: the page goes to stdout.
+Exit 0: the page is on stdout, or written to OUT.
 Exit 1: no transactions found.
-Exit 2: usage error, an unreadable file, or an unwritable --html path.
-An unwritable path prints "fuck audit: cannot write <path>" on stderr
-and no page.
-With --html OUT, the audit becomes a static window-style HTML page
-(fuck/view.py) and is not printed.
-The file is owner-only because it holds bank data.
+Exit 2: usage error, an unreadable file, or an unwritable OUT.
 """
 
 from __future__ import annotations
@@ -36,7 +30,7 @@ example: python -m fuck audit exports/2026-09/"""
 
 
 def _args(args: list[str]) -> tuple[str | None, list[str]] | None:
-    """(html path, paths) from the audit arguments; None when they do not parse."""
+    """Return (html path, paths), or None for a usage error."""
     html_out, paths = None, []
     it = iter(args)
     for arg in it:
@@ -76,11 +70,11 @@ def main(argv: list[str]) -> int:
 
 
 def _write_html(path: str, page: str) -> int:
-    """Write the page owner-only (fchmod covers a file that already exists; a symlink is refused) and print its path."""
+    """Write the page for the owner only, because it holds bank data. Refuse a symlink."""
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            os.fchmod(fd, 0o600)
+            os.fchmod(fd, 0o600)  # A file that already exists keeps its old mode without this.
             f.write(page)
     except OSError as e:
         print(f"fuck audit: cannot write {path}: {e.strerror}", file=sys.stderr)

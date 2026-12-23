@@ -11,42 +11,11 @@ from pathlib import Path
 
 from fuck.audit import audit
 from fuck.report import render
-from tests.test_dialects_dkb import HEADER, _line, _row
+from tests import test_dialects_n26 as n26
+from tests.test_dialects_camt import _file as _camt
+from tests.test_dialects_dkb import OWN_IBAN as DKB_IBAN, _file as _dkb, _line, _row
 
 CAMT_IBAN = "DE89370400440532013000"
-DKB_IBAN = "DE44500105175407324931"
-
-_CAMT_HEAD = f"""<?xml version="1.0" encoding="UTF-8"?>
-<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.052.001.08"><BkToCstmrAcctRpt><Rpt>
-<Acct><Id><IBAN>{CAMT_IBAN}</IBAN></Id><Svcr><FinInstnId><Nm>Testbank eG</Nm></FinInstnId></Svcr></Acct>
-"""
-_CAMT_ENTRY = """<Ntry>
-<Amt Ccy="EUR">{eur}</Amt><CdtDbtInd>{ind}</CdtDbtInd>
-<Sts><Cd>BOOK</Cd></Sts>
-<BookgDt><Dt>{day}</Dt></BookgDt>
-<AcctSvcrRef>{ref}</AcctSvcrRef>
-<NtryDtls><TxDtls><RltdPties>
-<{party}><Pty><Nm>{name}</Nm></Pty></{party}><{party}Acct><Id><IBAN>{iban}</IBAN></Id></{party}Acct>
-</RltdPties></TxDtls></NtryDtls>
-</Ntry>
-"""
-
-
-def _camt(tmp_path, *entries):
-    """entries: (EUR, CRDT or DBIT, day, party tag, name, other IBAN)."""
-    body = "".join(_CAMT_ENTRY.format(eur=e, ind=i, day=d, ref=f"REF{n}", party=p, name=m, iban=b)
-                   for n, (e, i, d, p, m, b) in enumerate(entries))
-    path = tmp_path / "giro.xml"
-    path.write_text(_CAMT_HEAD + body + "</Rpt></BkToCstmrAcctRpt></Document>\n", encoding="utf-8")
-    return path
-
-
-def _dkb(tmp_path, *rows):
-    text = "\n".join([_line(("Girokonto", DKB_IBAN)), "", _line(HEADER), *(_line(r) for r in rows)]) + "\n"
-    path = tmp_path / "dkb.csv"
-    path.write_text(text, encoding="utf-8-sig")
-    return path
-
 
 _PAY = _row(date_="27.02.26", payer="ARBEITGEBER AG", payee="KONTOINHABER TEST", kind="Eingang", amount="2.000,00")
 _SHOP = _row(date_="03.03.26", payee="SYNTH SHOP", amount="-50,00")
@@ -100,8 +69,7 @@ _NO_ACCOUNT = ("     This file names no account number. The tool may miss\n"
 def test_a_file_without_its_account_number_says_that_transfers_stay_unseen(tmp_path):
     """Own-account transfers are found by account number. Without it the rows
     count as income or spending, so the page must say so for that file."""
-    from tests.test_dialects_dkb import _file
-    blind = _file(tmp_path, _PAY, above=[_line(("Girokonto", ""))])
+    blind = _dkb(tmp_path, _PAY, above=[_line(("Girokonto", ""))])
     assert _NO_ACCOUNT in render(_run(blind))
 
 
@@ -113,25 +81,17 @@ def test_the_account_number_line_stays_away_from_files_that_do_not_need_it(tmp_p
     assert "names no account number" not in render(shared)
 
 
-def _n26(tmp_path, *rows):
-    header = ("Datum", "Empfänger", "Kontonummer", "Transaktionstyp", "Verwendungszweck", "Kategorie",
-              "Betrag (EUR)", "Betrag (Fremdwährung)", "Fremdwährung", "Wechselkurs")
-    path = tmp_path / "n26.csv"
-    path.write_text("\n".join(_line(r) for r in (header, *rows)) + "\n", encoding="utf-8")
-    return path
-
-
 def _n26_row(day, payee, iban, amount):
-    return (day, payee, iban, "Outgoing Transfer", "", "Transfer", amount, "", "", "")
+    return n26._de(day, payee, iban, "Outgoing Transfer", amount=amount)
 
 
 def test_an_n26_row_naming_an_exported_account_is_an_own_account_transfer(tmp_path):
     camt = _camt(tmp_path, ("10.00", "DBIT", "2026-03-01", "Cdtr", "SYNTH SHOP", "DE02120300000000202051"))
     dkb = _dkb(tmp_path, _PAY)
-    n26 = _n26(tmp_path, _n26_row("2026-03-02", "KONTOINHABER TEST", CAMT_IBAN, "-120.00"),
+    own = n26._write(tmp_path, n26.DE, _n26_row("2026-03-02", "KONTOINHABER TEST", CAMT_IBAN, "-120.00"),
                _n26_row("2026-03-03", "KONTOINHABER TEST", DKB_IBAN, "-80.00"),
                _n26_row("2026-03-04", "SYNTH SHOP", "DE02120300000000202051", "-30.00"))
-    a = _run(camt, dkb, n26)
+    a = _run(camt, dkb, own)
     assert a.netting.moves == {"N26 to Testbank 3000": Decimal("120.00"), "N26 to DKB 4931": Decimal("80.00")}
     assert (a.netting.pairs, a.netting.one_leg, a.netting.unmatched) == (0, 2, [])
     assert a.rate == Decimal(1960) / Decimal(2000)  # only the 10 and the 30 are spending
@@ -165,3 +125,16 @@ def test_the_hint_matches_a_whole_word_and_never_a_paypal_payment_twice(tmp_path
                  ("10.00", "DBIT", "2026-03-04", "Cdtr", "Revolut**1234 Dublin", "DE02120300000000202051"))
     page = render(_run(camt))
     assert "      Payments to Revolut (EUR 10.00) count as spending.\n" in page
+
+
+def test_a_paypal_purchase_paid_from_n26_counts_once(tmp_path):
+    """The bank debit funds PayPal, and the PayPal row is the purchase. N26 names no own IBAN."""
+    bank = n26._write(tmp_path, n26.EN2, n26._en2("2026-03-03", "PayPal Europe", kind="Direct Debit", amount="-50.00"))
+    paypal = tmp_path / "paypal.csv"
+    paypal.write_text(
+        '"Date","Time","TimeZone","Name","Type","Status","Currency","Gross","Fee","Net","Transaction ID"\n'
+        '"02/03/2026","10:00:00","CET","Shop","Express Checkout Payment","Completed","EUR","-50,00","0,00","-50,00","T1"\n',
+        encoding="utf-8")
+    both = _run(bank, paypal)
+    assert [(name, eur) for name, eur, _, _ in both.payees] == [("shop", Decimal("50.00"))]
+    assert _run(bank).paypal_spending == Decimal("50.00")  # alone, the debit is the only record

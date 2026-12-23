@@ -55,13 +55,13 @@ ICON_SIZES = (180, 192, 512)
 NO_PRECACHE = {"sw.js", "LICENSE", "NOTICE"}  # Files under licenses/ stay out too. The Pyodide release ships no licence text.
 ZIP_DATE = (2026, 1, 1, 0, 0, 0)  # A fixed date keeps the ZIP the same on every build.
 
-NOTICE = """\
+NOTICE = f"""\
 This site bundles the Pyodide runtime and the Python standard library.
 
 Pyodide
   Licence: MPL-2.0 (https://www.mozilla.org/MPL/2.0/)
   Source: https://github.com/pyodide/pyodide
-  Release: https://registry.npmjs.org/pyodide/-/pyodide-314.0.8.tgz
+  Release: {PYODIDE_URL}
 
 Python
   Licence: PSF License Agreement (https://docs.python.org/3/license.html)
@@ -109,8 +109,7 @@ def app_zip(commit: str) -> bytes:
     """The package, the glue, the samples and the commit stamp in one ZIP, in a fixed order."""
     members: dict[str, bytes] = {}
     for f in sorted((ROOT / "fuck").rglob("*.py")):
-        if "__pycache__" not in f.parts:
-            members[f.relative_to(ROOT).as_posix()] = f.read_bytes()
+        members[f.relative_to(ROOT).as_posix()] = f.read_bytes()
     members["BUILD"] = commit.encode()
     members["glue.py"] = (ROOT / "web" / "glue.py").read_bytes()
     for f in sorted((ROOT / "tests" / "fixtures").iterdir()):

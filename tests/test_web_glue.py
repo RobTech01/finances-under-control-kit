@@ -1,9 +1,11 @@
-"""The glue that the phone page calls: unpack, inspect, check, run, formats, sources."""
+"""The glue that the phone page calls: unpack, inspect, check, run and the sources file."""
 
 import importlib.util
 import json
 import zipfile
 from pathlib import Path
+
+import pytest
 
 from fuck import dialects
 
@@ -118,8 +120,8 @@ def test_inspect_of_unreadable_files_names_the_file(tmp_path):
         assert isinstance(info["report"], str)
 
 
-def _fake(key, first, last):
-    return {"ok": True, "key": key, "first": first, "last": last}
+def _fake(key, first, last, *accounts):
+    return {"ok": True, "key": key, "first": first, "last": last, "accounts": list(accounts or [key])}
 
 
 def test_check_names_a_ticked_format_with_no_file():
@@ -135,6 +137,17 @@ def test_check_warns_when_ranges_do_not_overlap():
 def test_check_warns_when_the_common_range_is_short():
     warnings = glue.check([_fake("paypal", "2026-01-01", "2026-09-30"), _fake("tr", "2026-08-01", "2026-09-30")], [])
     assert len(warnings) == 1 and "3 months" in warnings[0]
+
+
+def test_check_joins_a_camt_account_across_files_that_hold_others():
+    assert glue.check([_fake("camt", "2025-01-01", "2025-12-31", "Bank 1111", "Bank 2222"),
+                       _fake("camt", "2026-01-01", "2026-12-31", "Bank 1111")], []) == []
+
+
+def test_check_rounds_the_months_like_the_report():
+    """One quarter is 2.96 months. The report prints 3.0 and shows every number."""
+    assert glue.check([_fake("paypal", "2026-01-01", "2026-03-31")], []) == []
+    assert "3 months" in glue.check([_fake("paypal", "2026-01-01", "2026-03-29")], [])[0]
 
 
 def test_check_uses_the_core_minimum_of_months():
@@ -177,6 +190,45 @@ def test_sources_cover_every_registry_key_in_order():
     entries = json.loads((ROOT / "web" / "sources.json").read_text(encoding="utf-8"))
     assert [e["key"] for e in entries] == list(dialects.REGISTRY)
     for e in entries:
-        assert e["name"] and e["format"] and e["steps"] and isinstance(e["traps"], list)
+        assert e["name"] and e["steps"] and isinstance(e["traps"], list)
         assert isinstance(e["confirmed"], bool)
         assert all(len(s.split()) <= 20 for s in e["steps"] + e["traps"])
+
+
+def test_check_joins_the_files_of_one_source_before_it_compares():
+    """PayPal gives 12 months at most, so the guide asks for a second file."""
+    assert glue.check([_fake("paypal", "2025-01-01", "2025-12-31"), _fake("paypal", "2026-01-01", "2026-12-01"),
+                       _fake("camt", "2025-01-01", "2026-12-01")], []) == []
+
+
+@pytest.mark.parametrize("key", ["camt", "dkb", "n26"])
+def test_check_keeps_two_bank_accounts_apart(key):
+    warnings = glue.check([_fake(key, "2025-01-01", "2025-06-30", "Account 1"),
+                           _fake(key, "2025-07-01", "2025-12-31", "Account 2")], [])
+    assert len(warnings) == 1 and "no dates" in warnings[0]
+
+
+def test_check_joins_the_pockets_of_a_wallet():
+    assert glue.check([_fake("revolut", "2026-01-01", "2026-09-30", "Revolut Current EUR"),
+                       _fake("revolut", "2026-09-01", "2026-09-02", "Revolut Current USD")], []) == []
+
+
+def test_check_names_a_hole_between_two_files_of_one_source():
+    """The audit reads a source as covered from its first to its last day."""
+    bank = _fake("camt", "2024-01-01", "2026-12-31")
+    files = [_fake("paypal", "2026-01-05", "2026-12-20"), _fake("paypal", "2024-01-03", "2024-12-28"), bank]
+    assert glue.check(files, []) == [
+        "One source has no rows from 2024-12-28 to 2026-01-05. Check that no export is missing."]
+    assert glue.check([*files, _fake("paypal", "2025-01-20", "2025-12-15")], []) == []
+
+
+@pytest.mark.parametrize("marker", ["[Content_Types].xml", "mimetype"])
+def test_a_spreadsheet_is_one_unknown_file_and_not_a_zip_of_exports(tmp_path, marker):
+    z = _zip(tmp_path / "statement.xlsx", {marker: "x", "xl/workbook.xml": "<a/>", "xl/styles.xml": "<a/>"})
+    assert glue.unpack(str(z)) == {"paths": [str(z)], "skipped": []}
+    assert glue.inspect(str(z))["ok"] is False
+
+
+def test_the_paypal_guide_says_which_language_the_page_reads():
+    entries = json.loads((ROOT / "web" / "sources.json").read_text(encoding="utf-8"))
+    assert any("English" in trap for e in entries if e["key"] == "paypal" for trap in e["traps"])

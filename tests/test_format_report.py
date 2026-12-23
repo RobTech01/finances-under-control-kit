@@ -39,12 +39,6 @@ def test_header_line_is_kept_and_every_value_is_masked(tmp_path):
     ]
 
 
-def test_no_letter_or_digit_of_a_value_survives(tmp_path):
-    report = _report(tmp_path, _CSV).split("\n", 1)[1]
-    for value in ("Erika", "Muster", "DE89", "532013000", "Mustershop", "4711", "12,34", "2026"):
-        assert value not in report
-
-
 def test_a_narrow_text_line_is_masked_and_never_taken_as_the_header(tmp_path):
     report = _report(tmp_path, "Name;Ort;Zweck\nErika;Berlin;Miete 3\n").split("\n", 1)[1]
     assert report.splitlines() == ["aaaa;aaa;aaaaa", "aaaaa;aaaaaa;aaaaa 9"]
@@ -105,6 +99,14 @@ def test_a_wide_text_line_with_no_data_row_after_it_is_masked(tmp_path):
     assert report.splitlines() == ["aaaa;aaa;aaaaaaa;aaaa;aaaaa", "aaa;aaaa;aaaaa"]
 
 
-def test_the_message_asks_the_reader_to_check_before_sharing(tmp_path):
-    assert _report(tmp_path, _CSV).startswith(
-        "Unrecognized format for mystery.csv. Format report (values masked, read it before you share it):\n")
+@pytest.mark.parametrize("line,masked", [
+    ("<ACCTID>DE89370400440532013000", "<ACCTID>aa99999999999999999999"),   # OFX closes no tag
+    ("<Nm>Erika", "<Nm>aaaaa"),                                             # the text runs on
+    ('<Acct owner="Erika Muster" Ccy="EUR"/>', '<Acct owner="aaaaa aaaaaa" Ccy="EUR"/>'),
+    ("<Nm>Erika</Nm> Muster", "<Nm>aaaaa</Nm> aaaaaa"),
+    ("<NAME>Erika <erika.muster@web.de>", "<NAME>aaaaa <aaaaa.aaaaaa@aaa.aa>"),
+    ("<![CDATA[Erika]]>", "<![aaaaa[aaaaa]]>"),
+    ('<Doc xmlns="urn:x:camt.053" id="DE89"', '<Doc xmlns="urn:x:camt.053" id="aa99"'),  # the tag runs on
+])
+def test_markup_keeps_names_and_schema_but_no_value(line, masked):
+    assert dialects.format_report(line.encode("utf-8")) == masked

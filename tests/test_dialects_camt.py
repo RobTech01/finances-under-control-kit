@@ -87,7 +87,7 @@ def test_e1_lastschrift_dedicated_mandate_and_creditor(result):
     assert e1.creditor_id == "DE98ZZZ09999999999"
     assert e1.booking_type == "Lastschrift"
     assert e1.tx_id == derive_tx_id(
-        "testbank", "DE89370400440532013000", "2026010500000001000"
+        "testbank", "DE89370400440532013000", "2026010500000001000", "2026-01-05", "12.34", "DBIT"
     )
 
 
@@ -228,9 +228,8 @@ def test_card_debit_without_creditor_takes_the_merchant_from_the_reference(tmp_p
         ("12.50", "2026-09-06", "Rechnung 4711 EUR 12,50 danke"),  # an amount alone is no card
         ("3.20", "2026-09-07", "CAFE SYNTH\n BERLIN DE EUR 3,20 Umsatz vom\n 05.09.2026 Visa Hauptkarte"),
     ]
-    body = "".join(_CARD_ENTRY.format(eur=eur, day=day, ref=f"20260900000000{i:05d}", ustrd=ustrd)
-                   for i, (eur, day, ustrd) in enumerate(entries))
-    text = _CREDIT_DOC.split("<Ntry>")[0] + body + "</Rpt></BkToCstmrAcctRpt></Document>\n"
+    text = _doc([_CARD_ENTRY.format(eur=eur, day=day, ref=f"20260900000000{i:05d}", ustrd=ustrd)
+                 for i, (eur, day, ustrd) in enumerate(entries)])
     assert [tx.payee_raw for tx in _parse(tmp_path, text).transactions] == [
         "SYNTHAI *SUBSCR SYNTHAI.COM US", "SYNTHAI *SUBSCR SYNTHAI.COM US",
         "BAECKEREI SYNTH BERLIN DE", "Lastschrift", "Lastschrift", "CAFE SYNTH\n BERLIN DE"]
@@ -252,6 +251,19 @@ def _ntry(day="<Dt>2026-03-01</Dt>", sts="<Sts><Cd>BOOK</Cd></Sts>", ref="<AcctS
           amt="5.00", ind="DBIT", extra=""):
     return (f'<Ntry><Amt Ccy="EUR">{amt}</Amt><CdtDbtInd>{ind}</CdtDbtInd>{sts}'
             f"<BookgDt>{day}</BookgDt>{ref}{extra}</Ntry>")
+
+
+def _file(tmp_path, *entries):
+    """Write a camt.052 file. entries: (EUR, CRDT or DBIT, day, party tag, name, and maybe the other IBAN)."""
+    body = []
+    for n, (eur, ind, day, party, name, *iban) in enumerate(entries):
+        account = f"<{party}Acct><Id><IBAN>{iban[0]}</IBAN></Id></{party}Acct>" if iban else ""
+        body.append(_ntry(f"<Dt>{day}</Dt>", ref=f"<AcctSvcrRef>REF{n}</AcctSvcrRef>", amt=eur, ind=ind, extra=(
+            f"<NtryDtls><TxDtls><RltdPties><{party}><Pty><Nm>{name}</Nm></Pty></{party}>{account}"
+            "</RltdPties></TxDtls></NtryDtls>")))
+    path = tmp_path / "giro.xml"
+    path.write_text(_doc(body), encoding="utf-8")
+    return path
 
 
 def _parse(tmp_path, text):
@@ -375,3 +387,32 @@ def test_only_the_confirmed_layout_counts_as_checked(tmp_path):
         other = tmp_path / f"other{kind}{version}.xml"
         other.write_text(_doc([_ntry()], kind=kind, version=version), encoding="utf-8")
         assert marker in render(audit([other], today=date(2026, 10, 4)))
+
+
+def test_overlapping_statements_number_the_same_entry_differently_and_still_dedup(tmp_path):
+    entry = dict(day="<Dt>2026-01-10</Dt>", amt="7.00")
+    a = tmp_path / "a.xml"
+    a.write_text(_doc([_ntry(ref="<NtryRef>1</NtryRef>"), _ntry(ref="<NtryRef>2</NtryRef>", **entry)], kind="053"))
+    b = tmp_path / "b.xml"
+    b.write_text(_doc([_ntry(ref="<NtryRef>1</NtryRef>", **entry)], kind="053"))
+    result = audit([a, b])
+    assert (result.rows, result.duplicates) == (2, 1)
+
+
+def test_the_same_entry_dedups_when_the_amount_drops_a_zero(tmp_path):
+    files = []
+    for amt in ("12.5", "12.50"):
+        files.append(tmp_path / f"{amt}.xml")
+        files[-1].write_text(_doc([_ntry(amt=amt), _ntry(amt=amt, ref="")]))
+    result = audit(files)
+    assert (result.rows, result.duplicates) == (2, 2)
+
+
+def test_a_filler_reference_never_drops_a_different_entry(tmp_path):
+    """Some banks may write one constant value. A reversal may also repeat the reference."""
+    same = "<AcctSvcrRef>0</AcctSvcrRef>"
+    path = tmp_path / "doc.xml"
+    path.write_text(_doc([_ntry(ref=same), _ntry(ref=same, amt="9.00"), _ntry(ref=same, ind="CRDT"),
+                          _ntry(ref=same, day="<Dt>2026-03-02</Dt>")]))
+    result = audit([path])
+    assert (result.rows, result.duplicates) == (4, 0)

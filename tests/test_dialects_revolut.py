@@ -163,6 +163,19 @@ def test_truncated_row_is_malformed(tmp_path):
     assert result.skipped[0].reason == "malformed"
 
 
+@pytest.mark.parametrize("amount,fee", [("NaN", "0.00"), ("5.00", "NaN"), ("Infinity", "0.00")])
+def test_a_non_finite_amount_or_fee_is_malformed(tmp_path, amount, fee):
+    # Decimal() reads these without an error, and the audit then crashed on them.
+    csv_file = tmp_path / "revolut_nan.csv"
+    csv_file.write_text(
+        f"{revolut.HEADER}\nTOPUP,Current,2026-07-01 00:00:00,2026-07-01 00:00:00,x,{amount},{fee},EUR,COMPLETED,1.00\n",
+        encoding="utf-8",
+    )
+    result = revolut.parse(csv_file)
+    assert result.transactions == []
+    assert [row.reason for row in result.skipped] == ["malformed"]
+
+
 def test_unknown_dialect_error_names_file_and_previews(tmp_path):
     mystery = tmp_path / "mystery.csv"
     mystery.write_text("Datum;Betrag;Zweck;Konto;Art\n1;2;x;y;z\n", encoding="utf-8")

@@ -50,7 +50,7 @@ def test_the_commit_is_stamped_into_the_pages_and_the_cache_name(dist):
         text = (dist / page).read_text(encoding="utf-8")
         assert "abc1234" in text and "__BUILD__" not in text and "__FOOTER__" not in text
     text = (dist / "sw.js").read_text()
-    assert 'const PREFIX = "fuck-pwa-"' in text and 'const BUILD = "abc1234"' in text and "PREFIX + BUILD" in text
+    assert 'const PREFIX = "fuck-page-"' in text and 'const BUILD = "abc1234"' in text and "PREFIX + BUILD" in text
 
 
 def test_every_page_holds_the_one_footer(dist):

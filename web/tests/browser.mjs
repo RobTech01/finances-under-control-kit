@@ -242,36 +242,28 @@ async function session({ dist = distA, sw = false, hook = false, ...options } = 
   return { pg, c, server, port: p, base, done: async () => { await c.close(); await stop(server); } };
 }
 const pyBuild = (pg) => pg.evaluate(() => window.__py.runPython("open('/app/BUILD').read()"));
-const fuckCaches = (c) => Object.keys(c).filter((k) => k.startsWith("fuck-pwa-")).sort().join();
+const fuckCaches = (c) => Object.keys(c).filter((k) => k.startsWith("fuck-page-")).sort().join();
 
-await check("d. a new build replaces the old cache after the old tabs close; another site's cache stays", async () => {
+await check("d. a new build takes over at the next visit while an old tab is open; its report and another site's cache stay", async () => {
   await stop(serverA);
   const a = await serve(distA, 0);
   const base = `http://127.0.0.1:${a.port}`;
   const c2 = await browser.newContext();
-  const p2 = await c2.newPage();
-  await p2.goto(base);
-  await sample(p2);
-  await waitCache(p2, (c) => fuckCaches(c) === "fuck-pwa-aaaaaaa" && c["fuck-pwa-aaaaaaa"] === PRECACHE.length);
-  await p2.evaluate(() => caches.open("other-site-v1").then((c) => c.put("/only-other.txt", new Response("x"))));
+  const old = await c2.newPage();
+  await old.goto(base);
+  await sample(old);
+  await waitCache(old, (c) => fuckCaches(c) === "fuck-page-aaaaaaa" && c["fuck-page-aaaaaaa"] === PRECACHE.length);
+  await old.evaluate(() => caches.open("other-site-v1").then((c) => c.put("/only-other.txt", new Response("x"))));
   await stop(a.server);
   const b = await serve(distB, a.port);
-  const p3 = await c2.newPage();
-  await p3.goto(base);
-  await waitCache(p3, (c) => c["fuck-pwa-bbbbbbb"] === PRECACHE.length);
-  assert(fuckCaches(await cacheState(p3)) === "fuck-pwa-aaaaaaa,fuck-pwa-bbbbbbb", "the old cache went while a tab was open");
-  await p2.close();
-  await p3.close();
-  const end = Date.now() + 60000;
-  let keys = "";
-  while (Date.now() < end && keys !== "fuck-pwa-bbbbbbb,other-site-v1") {
-    for (const w of c2.serviceWorkers()) keys = await w.evaluate(() => caches.keys()).then((k) => k.sort().join(), () => keys);
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  assert(keys === "fuck-pwa-bbbbbbb,other-site-v1", `caches after activation: ${keys}`);
-  const p4 = await c2.newPage();
-  await p4.goto(base);
-  assert((await p4.locator("#build").textContent()) === "bbbbbbb", "the new build did not show");
+  const next = await c2.newPage();
+  await next.goto(base);
+  await next.waitForFunction(() => document.body?.dataset.build === "bbbbbbb", null, { timeout: 60000 });  // It reloads by itself.
+  await waitCache(next, (c) => Object.keys(c).sort().join() === "fuck-page-bbbbbbb,other-site-v1");
+  assert(await old.locator("#r-report .win").isVisible(), "the old tab lost its report");
+  await c2.setOffline(true);
+  await next.goto(`${base}/?b=aaaaaaa`);  // the address after a build mismatch
+  await sample(next);
   await c2.close();
   await stop(b.server);
 });
@@ -409,7 +401,7 @@ await check("m. the worker answers from its own cache only", async () => {
   await t.done();
 });
 
-await check("n. a tab on build 1 never mixes builds after build 2 is deployed (worker in control)", async () => {
+await check("n. a tab in use never mixes builds when build 2 takes over", async () => {
   const a = await serve(distA);
   const base = `http://127.0.0.1:${a.port}`;
   const c = await browser.newContext({ serviceWorkers: "allow" });
@@ -417,23 +409,22 @@ await check("n. a tab on build 1 never mixes builds after build 2 is deployed (w
   const first = await c.newPage();
   await first.goto(base);
   await sample(first);
-  await waitCache(first, (k) => k["fuck-pwa-aaaaaaa"] === PRECACHE.length);
+  await waitCache(first, (k) => k["fuck-page-aaaaaaa"] === PRECACHE.length);
   await first.close();
   const tab = await c.newPage();
   await tab.goto(base);
   await tab.waitForFunction(() => navigator.serviceWorker.controller);
-  let navigations = 0;
-  tab.on("domcontentloaded", () => { navigations += 1; });
+  await tab.getByRole("button", { name: "How do I get my exports?" }).click();
   await stop(a.server);
   const b = await serve(distB, a.port);
   const other = await c.newPage();
   await other.goto(base);
-  await waitCache(other, (k) => k["fuck-pwa-bbbbbbb"] === PRECACHE.length);
+  await other.waitForFunction(() => document.body?.dataset.build === "bbbbbbb", null, { timeout: 60000 });
+  assert(await tab.locator("#v-guide").isVisible(), "a tab in use reloaded by itself");
+  await button(tab, "guide", "Back").click();
   await sample(tab);
-  assert((await pyBuild(tab)) === "aaaaaaa", "the tab runs files of another build");
-  assert((await tab.locator("#build").textContent()) === "aaaaaaa", "the page changed build");
-  assert(navigations === 0, "the tab reloaded");
-  assert(Object.keys(await cacheState(tab)).includes("fuck-pwa-aaaaaaa"), "the old cache went while the tab was open");
+  const page = await tab.locator("#build").textContent();
+  assert(page === "aaaaaaa" && (await pyBuild(tab)) === page, `the page is ${page}, its files are ${await pyBuild(tab)}`);
   await c.close();
   await stop(b.server);
 });
@@ -470,17 +461,19 @@ await check("y. a page with a bundle of another build reloads once, then says so
   await t.done();
 });
 
-await check("z. the worker refuses a cached bundle that does not match its build stamp", async () => {
-  const bad = path.join(tmp, "badpair");
-  fs.cpSync(distA, bad, { recursive: true });
-  fs.copyFileSync(path.join(distB, "app.zip"), path.join(bad, "app.zip"));
-  const t = await session({ dist: bad, sw: true });
-  await t.pg.evaluate(() => navigator.serviceWorker.register("sw.js"));
-  await t.pg.waitForTimeout(4000);
-  const keys = await t.pg.evaluate(() => caches.keys());
-  assert(!keys.some((k) => k.startsWith("fuck-pwa-")), `a cache stayed: ${keys}`);
-  await t.done();
-});
+for (const file of ["app.zip", "index.html"]) {
+  await check(`z. the worker refuses a cached ${file} of another build`, async () => {
+    const bad = path.join(tmp, `bad-${file}`);
+    fs.cpSync(distA, bad, { recursive: true });
+    fs.copyFileSync(path.join(distB, file), path.join(bad, file));
+    const t = await session({ dist: bad, sw: true });
+    await t.pg.evaluate(() => navigator.serviceWorker.register("sw.js"));
+    await t.pg.waitForTimeout(4000);
+    const keys = await t.pg.evaluate(() => caches.keys());
+    assert(!keys.some((k) => k.startsWith("fuck-page-")), `a cache stayed: ${keys}`);
+    await t.done();
+  });
+}
 
 function makeZip(file, script) {
   execFileSync("python3", ["-c", script, file, path.join(ROOT, "tests", "fixtures", "paypal_activity.csv")], { stdio: "pipe" });

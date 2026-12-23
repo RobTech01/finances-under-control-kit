@@ -32,6 +32,7 @@
     sample: false,  // The entries are the sample files.
     reportText: "",  // Empty when no report fits the entries.
     hintDismissed: false,
+    used: false,  // The person has started something, so the page must not reload by itself.
   };
 
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -487,10 +488,24 @@
 
   document.addEventListener("click", (event) => {
     const button = event.target.closest("[data-act]");
-    if (button && actions[button.dataset.act]) actions[button.dataset.act]();
+    if (!button || !actions[button.dataset.act]) return;
+    state.used = true;
+    actions[button.dataset.act]();
   });
 
+  // A page that nobody has used yet moves to a new build. The new worker waits, so ask it to take over, then reload.
+  async function followUpdates() {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    if (!registration || !navigator.serviceWorker.controller) return;  // The first visit has the newest build.
+    navigator.serviceWorker.addEventListener("controllerchange", () => { if (!state.used) location.reload(); });
+    const ask = () => { if (!state.used) registration.waiting?.postMessage("take over"); };
+    registration.addEventListener("updatefound", () => registration.installing?.addEventListener("statechange", ask));
+    registration.installing?.addEventListener("statechange", ask);
+    ask();
+  }
+
   $("#picker").addEventListener("change", (event) => {
+    state.used = true;
     const files = Array.from(event.target.files);
     addFiles(files).finally(() => { event.target.value = ""; });
   });
@@ -499,6 +514,7 @@
   document.addEventListener("dragover", (event) => event.preventDefault());
   document.addEventListener("drop", (event) => {
     event.preventDefault();
+    state.used = true;
     addFiles(Array.from(event.dataTransfer.files));
   });
 
@@ -511,6 +527,7 @@
     history.replaceState({ view: "first" }, "");
     show("first", { focus: false });
     if (cached()) warm();
+    followUpdates().catch(() => {});  // Without it the page stays on its build, which works.
   }
   start();
 })();
